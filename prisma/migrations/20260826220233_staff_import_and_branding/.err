@@ -1,0 +1,4 @@
+Error: P1003
+
+Database `postgres_shadow` does not exist on the database server at `aws-0-eu-west-1.pooler.supabase.com:5432`.
+

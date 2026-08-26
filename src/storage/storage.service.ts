@@ -105,6 +105,33 @@ export class StorageService {
     return { url, expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS };
   }
 
+  /**
+   * Read an object back into memory. Used for assets the server itself needs
+   * to work with — the school logo it stamps onto exported PDFs — rather than
+   * hands to a browser, which always goes through a presigned URL instead.
+   *
+   * `maxBytes` bounds the read so a wrong (or swapped) key cannot pull an
+   * arbitrarily large object into the API's heap.
+   */
+  async getObject(key: string, maxBytes: number): Promise<Buffer | null> {
+    const client = this.requireClient();
+    try {
+      const result = await client.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      if ((result.ContentLength ?? 0) > maxBytes) {
+        this.logger.warn(
+          `Refusing to read ${key}: ${result.ContentLength} bytes exceeds the ${maxBytes} limit`,
+        );
+        return null;
+      }
+      const bytes = await result.Body?.transformToByteArray();
+      return bytes ? Buffer.from(bytes) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Returns object metadata, or null if the key doesn't exist. */
   async statObject(key: string): Promise<StoredObject | null> {
     const client = this.requireClient();

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SchoolBrandingService } from './branding.service';
 import { CampusesController } from './campuses.controller';
 import { CampusesService } from './campuses.service';
 import { PlatformCampusesController } from './platform-campuses.controller';
@@ -16,6 +17,11 @@ import { TenantsService } from './tenants.service';
     PlatformCampusesController,
     PlatformTenantModulesController,
   ],
-  providers: [TenantsService, CampusesService, TenantModulesService],
+  providers: [
+    TenantsService,
+    CampusesService,
+    TenantModulesService,
+    SchoolBrandingService,
+  ],
 })
 export class TenantsModule {}

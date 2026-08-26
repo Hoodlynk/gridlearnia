@@ -13,7 +13,10 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { EmailVerifiedGuard } from './common/guards/email-verified.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
+import { ExportModule } from './export/export.module';
+import { FinanceModule } from './finance/finance.module';
 import { MailModule } from './mail/mail.module';
+import { MigrationModule } from './migration/migration.module';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import configuration from './config/configuration';
 import { HealthModule } from './health/health.module';
@@ -38,6 +41,9 @@ import { UsersModule } from './users/users.module';
     PrismaModule,
     StorageModule,
     MailModule,
+    ExportModule,
+    FinanceModule,
+    MigrationModule,
     RateLimitModule,
     AuditModule,
     RbacModule,

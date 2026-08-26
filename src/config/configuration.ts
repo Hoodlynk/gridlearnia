@@ -19,12 +19,16 @@ export default () => ({
   // Frontend origin — used to build links in outbound emails
   appUrl: process.env.APP_URL ?? 'http://localhost:3000',
 
+  // Email sender identity — SINGLE SOURCE OF TRUTH.
+  // The sending domain is derived from EMAIL_FROM_ADDRESS (the part after "@")
+  // and is what Mailgun sends through, so it can never drift from the From
+  // header — that mismatch is the usual cause of provider 403s. The domain
+  // must be verified in Mailgun.
   mail: {
     apiKey: process.env.MAILGUN_API_KEY,
-    domain: process.env.MAILGUN_DOMAIN,
-    // EU-hosted Mailgun domains: https://api.eu.mailgun.net
-    baseUrl: process.env.MAILGUN_BASE_URL ?? 'https://api.mailgun.net',
-    from: process.env.EMAIL_FROM,
+    fromName: process.env.EMAIL_FROM_NAME ?? 'GridLearnia',
+    fromAddress: process.env.EMAIL_FROM_ADDRESS ?? '',
+    sendingDomain: (process.env.EMAIL_FROM_ADDRESS ?? '').split('@')[1] ?? '',
   },
 
   storage: {

@@ -8,9 +8,14 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Tenant } from '@prisma/client';
+import { FastifyReply } from 'fastify';
+import { ExportService } from '../export/export.service';
+import { STUDENT_COLUMNS } from '../export/reports';
+import { parseFormat, sendExport } from '../export/send-export';
 import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
@@ -26,7 +31,10 @@ import { StudentsService } from './students.service';
 @RequireTenant()
 @Controller('sis/students')
 export class StudentsController {
-  constructor(private readonly service: StudentsService) {}
+  constructor(
+    private readonly service: StudentsService,
+    private readonly exportService: ExportService,
+  ) {}
 
   @Get()
   @RequirePermissions('student-records:view')
@@ -41,6 +49,41 @@ export class StudentsController {
     @Query('status') status?: string,
   ) {
     return this.service.list(tenant.id, { search, campusId, status });
+  }
+
+  // Declared before @Get(':id') — otherwise "export" is captured as an id.
+  @Get('export')
+  @RequirePermissions('student-records:export')
+  @ApiQuery({ name: 'format', required: false, enum: ['csv', 'pdf'] })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'campusId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiOperation({
+    summary: 'Download the student roster, branded with the school name and logo',
+  })
+  async export(
+    @CurrentTenant() tenant: Tenant,
+    @Res() reply: FastifyReply,
+    @Query('format') format?: string,
+    @Query('search') search?: string,
+    @Query('campusId') campusId?: string,
+    @Query('status') status?: string,
+  ) {
+    const rows = await this.service.list(tenant.id, { search, campusId, status });
+    const filters = [
+      search ? `matching "${search}"` : null,
+      status ? `status ${status}` : null,
+    ].filter(Boolean);
+
+    const file = await this.exportService.render(tenant.id, parseFormat(format), {
+      title: 'Student roster',
+      subtitle: filters.length ? filters.join(' · ') : undefined,
+      fileName: 'student-roster',
+      columns: STUDENT_COLUMNS,
+      rows,
+      summary: [{ label: 'Students', value: String(rows.length) }],
+    });
+    return sendExport(reply, file);
   }
 
   @Get(':id')

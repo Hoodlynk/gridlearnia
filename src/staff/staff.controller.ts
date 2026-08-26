@@ -9,9 +9,14 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Tenant } from '@prisma/client';
+import { FastifyReply } from 'fastify';
+import { ExportService } from '../export/export.service';
+import { STAFF_COLUMNS } from '../export/reports';
+import { parseFormat, sendExport } from '../export/send-export';
 import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
@@ -30,7 +35,10 @@ import { StaffService } from './staff.service';
 @RequireTenant()
 @Controller('staff/members')
 export class StaffController {
-  constructor(private readonly service: StaffService) {}
+  constructor(
+    private readonly service: StaffService,
+    private readonly exportService: ExportService,
+  ) {}
 
   @Get()
   @RequirePermissions('staff-management:view')
@@ -45,6 +53,45 @@ export class StaffController {
     @Query('status') status?: string,
   ) {
     return this.service.list(tenant.id, { search, departmentId, status });
+  }
+
+  // Declared before @Get(':id') — otherwise "export" is captured as an id.
+  @Get('export')
+  @RequirePermissions('staff-management:export')
+  @ApiQuery({ name: 'format', required: false, enum: ['csv', 'pdf'] })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'departmentId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiOperation({
+    summary: 'Download the staff list, branded with the school name and logo',
+  })
+  async export(
+    @CurrentTenant() tenant: Tenant,
+    @Res() reply: FastifyReply,
+    @Query('format') format?: string,
+    @Query('search') search?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('status') status?: string,
+  ) {
+    const rows = await this.service.listForExport(tenant.id, {
+      search,
+      departmentId,
+      status,
+    });
+    const filters = [
+      search ? `matching "${search}"` : null,
+      status ? `status ${status}` : null,
+    ].filter(Boolean);
+
+    const file = await this.exportService.render(tenant.id, parseFormat(format), {
+      title: 'Staff list',
+      subtitle: filters.length ? filters.join(' · ') : undefined,
+      fileName: 'staff-list',
+      columns: STAFF_COLUMNS,
+      rows,
+      summary: [{ label: 'Staff', value: String(rows.length) }],
+    });
+    return sendExport(reply, file);
   }
 
   @Get(':id')

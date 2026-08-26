@@ -36,6 +36,11 @@ model Tenant {
   locale     String @default("en") @db.VarChar(10) // BCP-47
   dateFormat String @default("DD/MM/YYYY") @db.VarChar(20)
 
+  // School branding — the logo shown on exported CSV/PDF reports and on
+  // screen. Stored as a Spaces key (PNG or JPEG only: those are the formats a
+  // PDF can embed directly, so validating at upload keeps rendering total).
+  logoKey String? @db.VarChar(500)
+
   // Tenant configuration
   settings Json @default("{}")
 
@@ -88,6 +93,16 @@ model Tenant {
   timetableEntries      TimetableEntry[]
   timetableRuns         TimetableRun[]
   timetableSwapRequests TimetableSwapRequest[]
+  // Finance (Phase 6)
+  feeStructures         FeeStructure[]
+  feeItems              FeeItem[]
+  invoices              Invoice[]
+  invoiceLines          InvoiceLine[]
+  payments              Payment[]
+  paymentAllocations    PaymentAllocation[]
+  studentAccounts       StudentAccount[]
+  // Data migration (Phase 7)
+  importJobs            ImportJob[]
 
   @@index([subdomain])
   @@index([status])
@@ -123,13 +138,15 @@ model Campus {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sections    Section[]
-  classes     Class[]
-  students    Student[]
-  enrollments Enrollment[]
-  staff       Staff[]
-  rooms       Room[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sections      Section[]
+  classes       Class[]
+  students      Student[]
+  enrollments   Enrollment[]
+  staff         Staff[]
+  rooms         Room[]
+  feeStructures FeeStructure[]
+  importJobs    ImportJob[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -227,6 +244,8 @@ model User {
   guardian                Guardian?
   // Optional staff profile — a user account that is an employee (Phase 4).
   staff                   Staff?
+  // Bulk imports this user kicked off (Phase 7).
+  importJobs              ImportJob[]
 
   @@index([tenantId])
   @@index([tenantId, isActive])
@@ -608,6 +627,9 @@ model AcademicYear {
   assessments         Assessment[]
   teachingAssignments TeachingAssignment[]
   timetables          Timetable[]
+  feeStructures       FeeStructure[]
+  invoices            Invoice[]
+  importJobs          ImportJob[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
@@ -625,6 +647,9 @@ model AcademicTerm {
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
   assessments  Assessment[]
   timetables   Timetable[]
+  feeItems     FeeItem[]
+  invoices     Invoice[]
+  importJobs   ImportJob[]
 
   @@unique([academicYearId, order])
   @@index([academicYearId])
@@ -672,9 +697,10 @@ model Grade {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  section Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
-  classes Class[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  section       Section        @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  classes       Class[]
+  feeStructures FeeStructure[]
 
   @@index([tenantId])
   @@index([sectionId])
@@ -756,6 +782,12 @@ model Student {
   userId   String? @db.Uuid
 
   admissionNumber String        @db.VarChar(50) // unique within the school
+  // The student's primary key in the school's PREVIOUS system, kept so a
+  // migrated roster can be re-matched by later imports (results, invoices)
+  // without the school ever handling a GridLearnia UUID. Null for students
+  // admitted natively.
+  externalId      String?       @db.VarChar(100)
+  sourceSystem    String?       @db.VarChar(60)
   firstName       String        @db.VarChar(100)
   middleName      String?       @db.VarChar(100)
   lastName        String        @db.VarChar(100)
@@ -778,8 +810,12 @@ model Student {
   user        User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
   guardians   StudentGuardian[]
   enrollments Enrollment[]
+  invoices    Invoice[]
+  payments    Payment[]
+  account     StudentAccount?
 
   @@unique([tenantId, admissionNumber])
+  @@unique([tenantId, externalId])
   @@unique([userId])
   @@index([tenantId])
   @@index([campusId])
@@ -791,12 +827,15 @@ model Guardian {
   tenantId String  @db.Uuid
   userId   String? @db.Uuid // optional login account
 
-  firstName  String  @db.VarChar(100)
-  lastName   String  @db.VarChar(100)
-  email      String? @db.VarChar(255)
-  phone      String  @db.VarChar(30)
-  occupation String? @db.VarChar(120)
-  address    String? @db.Text
+  firstName    String  @db.VarChar(100)
+  lastName     String  @db.VarChar(100)
+  email        String? @db.VarChar(255)
+  phone        String  @db.VarChar(30)
+  occupation   String? @db.VarChar(120)
+  address      String? @db.Text
+  // Identity in the school's previous system — see Student.externalId.
+  externalId   String? @db.VarChar(100)
+  sourceSystem String? @db.VarChar(60)
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -807,6 +846,7 @@ model Guardian {
   students StudentGuardian[]
 
   @@unique([userId])
+  @@unique([tenantId, externalId])
   @@index([tenantId])
   @@map("guardians")
 }
@@ -994,6 +1034,9 @@ model Staff {
   departmentId String? @db.Uuid // primary department (member of)
 
   staffNumber      String         @db.VarChar(50) // unique within the school
+  // Identity in the school's previous system — see Student.externalId.
+  externalId       String?        @db.VarChar(100)
+  sourceSystem     String?        @db.VarChar(60)
   title            String?        @db.VarChar(20) // "Mr", "Ms", "Dr"
   firstName        String         @db.VarChar(100)
   middleName       String?        @db.VarChar(100)
@@ -1023,6 +1066,7 @@ model Staff {
   swapRequests          TimetableSwapRequest[]
 
   @@unique([tenantId, staffNumber])
+  @@unique([tenantId, externalId])
   @@unique([userId])
   @@index([tenantId])
   @@index([campusId])
@@ -1455,4 +1499,440 @@ model AuditLog {
   @@index([tenantId, createdAt(sort: Desc)])
   @@index([userId])
   @@map("audit_logs")
+}
+
+// ============================================
+// FINANCE (Phase 6)
+// ============================================
+// The billing side of the school, sitting on top of the SIS roster:
+//   • FeeStructure + FeeItem — what a grade is charged for a year ("Grade 4
+//     2026": tuition per term, transport per term, admission once).
+//   • Invoice + InvoiceLine — a student's bill for a year/term. Lines are
+//     snapshots: the amount is copied off the FeeItem at issue time so a later
+//     fee revision never silently rewrites history.
+//   • Payment + PaymentAllocation — money received, then spread across one or
+//     more invoices. A payment can arrive unallocated (a deposit) and be
+//     applied later, which is why allocation is its own table.
+//   • StudentAccount — the running totals per student, maintained inside the
+//     same transaction as every invoice/payment write so listing balances
+//     never needs an aggregate over the whole ledger.
+// Money is Decimal(14,2) throughout, in the tenant's currency.
+
+enum FeeFrequency {
+  ONCE // admission fee, uniform — charged a single time
+  PER_TERM
+  PER_YEAR
+}
+
+enum FeeCategory {
+  TUITION
+  ADMISSION
+  TRANSPORT
+  BOARDING
+  MEALS
+  UNIFORM
+  ACTIVITY
+  EXAM
+  DEVELOPMENT
+  OTHER
+}
+
+// What a cohort is charged for one academic year. gradeId null = applies to
+// every grade on the campus (a campus-wide levy).
+model FeeStructure {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @db.Uuid
+  campusId       String  @db.Uuid
+  academicYearId String  @db.Uuid
+  gradeId        String? @db.Uuid
+
+  name        String  @db.VarChar(150) // "Grade 4 — 2026"
+  description String? @db.Text
+  isActive    Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  campus       Campus       @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  grade        Grade?       @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  items        FeeItem[]
+
+  @@index([tenantId])
+  @@index([academicYearId])
+  @@index([campusId])
+  @@map("fee_structures")
+}
+
+// One chargeable line within a structure. termId pins a PER_TERM item to a
+// specific term; left null it is charged in every term of the year.
+model FeeItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @db.Uuid
+  feeStructureId String  @db.Uuid
+  termId         String? @db.Uuid
+
+  name        String       @db.VarChar(150)
+  category    FeeCategory  @default(OTHER)
+  amount      Decimal      @db.Decimal(14, 2)
+  frequency   FeeFrequency @default(PER_TERM)
+  // Optional items (e.g. transport) are only billed to students opted in;
+  // mandatory items go on every invoice for the cohort.
+  isMandatory Boolean      @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  feeStructure FeeStructure  @relation(fields: [feeStructureId], references: [id], onDelete: Cascade)
+  term         AcademicTerm? @relation(fields: [termId], references: [id], onDelete: SetNull)
+  invoiceLines InvoiceLine[]
+
+  @@index([tenantId])
+  @@index([feeStructureId])
+  @@map("fee_items")
+}
+
+enum InvoiceStatus {
+  DRAFT // built but not yet owed by the student
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID // cancelled; excluded from balances
+}
+
+model Invoice {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @db.Uuid
+  studentId      String  @db.Uuid
+  academicYearId String  @db.Uuid
+  termId         String? @db.Uuid
+
+  invoiceNumber String  @db.VarChar(50) // human reference, unique per tenant
+  // Identifier from the system this row was migrated out of. Null for
+  // invoices raised natively in GridLearnia.
+  externalId    String? @db.VarChar(100)
+  sourceSystem  String? @db.VarChar(60)
+
+  status    InvoiceStatus @default(DRAFT)
+  issueDate DateTime      @db.Date
+  dueDate   DateTime?     @db.Date
+
+  // Denormalized money, all derived from the lines + allocations and
+  // recomputed on every write. balance = total - amountPaid.
+  subtotal      Decimal @default(0) @db.Decimal(14, 2)
+  discountTotal Decimal @default(0) @db.Decimal(14, 2)
+  total         Decimal @default(0) @db.Decimal(14, 2)
+  amountPaid    Decimal @default(0) @db.Decimal(14, 2)
+  balance       Decimal @default(0) @db.Decimal(14, 2)
+
+  notes String? @db.Text
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student      Student             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear        @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  term         AcademicTerm?       @relation(fields: [termId], references: [id], onDelete: SetNull)
+  lines        InvoiceLine[]
+  allocations  PaymentAllocation[]
+
+  @@unique([tenantId, invoiceNumber])
+  @@unique([tenantId, externalId])
+  @@index([tenantId])
+  @@index([studentId])
+  @@index([academicYearId])
+  @@index([tenantId, status])
+  @@map("invoices")
+}
+
+// A snapshot of one charge at issue time. feeItemId is a provenance pointer
+// only — the money lives here, so revising a FeeItem never rewrites a bill.
+model InvoiceLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  tenantId  String  @db.Uuid
+  invoiceId String  @db.Uuid
+  feeItemId String? @db.Uuid
+
+  description String      @db.VarChar(255)
+  category    FeeCategory @default(OTHER)
+  quantity    Decimal     @default(1) @db.Decimal(10, 2)
+  unitAmount  Decimal     @db.Decimal(14, 2)
+  discount    Decimal     @default(0) @db.Decimal(14, 2)
+  // quantity * unitAmount - discount, stored so the invoice never has to
+  // recompute lines to render.
+  amount      Decimal     @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoice Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  feeItem FeeItem? @relation(fields: [feeItemId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([invoiceId])
+  @@map("invoice_lines")
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  CHEQUE
+  MPESA
+  CARD
+  WAIVER // a written-off amount, recorded as a payment so balances settle
+  CREDIT_NOTE
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING // recorded, not yet cleared (uncleared cheque)
+  CLEARED
+  BOUNCED
+  REVERSED
+}
+
+// Money received from (or on behalf of) a student. `amount` is the money in;
+// `allocatedAmount` is how much of it has been applied to invoices. The
+// difference is the student's credit — a deposit awaiting a bill.
+model Payment {
+  id        String @id @default(uuid()) @db.Uuid
+  tenantId  String @db.Uuid
+  studentId String @db.Uuid
+
+  receiptNumber String  @db.VarChar(50) // unique per tenant
+  externalId    String? @db.VarChar(100)
+  sourceSystem  String? @db.VarChar(60)
+
+  method PaymentMethod @default(CASH)
+  status PaymentStatus @default(CLEARED)
+  paidOn DateTime      @db.Date
+
+  amount          Decimal @db.Decimal(14, 2)
+  allocatedAmount Decimal @default(0) @db.Decimal(14, 2)
+
+  reference String? @db.VarChar(120) // M-Pesa code, cheque no., bank slip
+  bankName  String? @db.VarChar(120)
+  payerName String? @db.VarChar(150)
+  notes     String? @db.Text
+
+  // The user who keyed it in; null for migrated and system-generated rows.
+  recordedBy String? @db.Uuid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student     Student             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  allocations PaymentAllocation[]
+
+  @@unique([tenantId, receiptNumber])
+  @@unique([tenantId, externalId])
+  @@index([tenantId])
+  @@index([studentId])
+  @@index([tenantId, paidOn])
+  @@map("payments")
+}
+
+// How much of one payment settles one invoice. Sum per payment can never
+// exceed the payment amount; sum per invoice can never exceed its total —
+// both enforced in the service inside the write transaction.
+model PaymentAllocation {
+  id        String @id @default(uuid()) @db.Uuid
+  tenantId  String @db.Uuid
+  paymentId String @db.Uuid
+  invoiceId String @db.Uuid
+
+  amount Decimal @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, invoiceId])
+  @@index([tenantId])
+  @@index([invoiceId])
+  @@map("payment_allocations")
+}
+
+// Running totals per student, rewritten inside the same transaction as every
+// invoice/payment mutation. `openingBalance` is what the student owed at
+// migration time — the carried-forward figure from the previous system, kept
+// separate so it is never confused with a GridLearnia-issued invoice.
+model StudentAccount {
+  id        String @id @default(uuid()) @db.Uuid
+  tenantId  String @db.Uuid
+  studentId String @db.Uuid
+
+  openingBalance Decimal @default(0) @db.Decimal(14, 2)
+  totalInvoiced  Decimal @default(0) @db.Decimal(14, 2)
+  totalPaid      Decimal @default(0) @db.Decimal(14, 2)
+  // openingBalance + totalInvoiced - totalPaid. Positive = student owes.
+  balance        Decimal @default(0) @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId])
+  @@index([tenantId])
+  @@map("student_accounts")
+}
+
+// ============================================
+// DATA MIGRATION / BULK IMPORT (Phase 7)
+// ============================================
+// Moving a school off its previous system. The flow is deliberately three
+// steps, never one:
+//
+//   upload  →  parse into ImportRow (raw JSON, verbatim)
+//   validate →  resolve every reference, mark each row VALID/INVALID
+//   commit   →  write only the VALID rows, in batches, recording targetId
+//
+// Nothing touches a live table until commit, so a school can upload a messy
+// export, read the per-row errors, fix the spreadsheet and re-upload as often
+// as it takes. Rows keep their raw source payload forever, which makes a bad
+// import auditable after the fact.
+//
+// Identity: every importable entity carries `externalId` (the primary key in
+// the old system) alongside its natural key (admissionNumber for students).
+// The resolver tries externalId first, then the natural key. That ordering is
+// what lets a second file — results, invoices — point at students imported in
+// an earlier job without the school ever pasting a GridLearnia UUID.
+
+enum ImportEntity {
+  STUDENTS
+  GUARDIANS
+  STAFF
+  ENROLLMENTS
+  ASSESSMENT_RESULTS
+  FEE_STRUCTURES
+  INVOICES
+  PAYMENTS
+}
+
+enum ImportJobStatus {
+  DRAFT // created, no file yet
+  PARSED // file read into rows
+  VALIDATING
+  VALIDATED // dry run done; see validCount / invalidCount
+  COMMITTING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ImportRowStatus {
+  PENDING // parsed, not yet validated
+  VALID // would import cleanly
+  INVALID // blocked; see errors
+  IMPORTED // written to the target table
+  SKIPPED // matched an existing record in CREATE_ONLY mode
+  FAILED // passed validation but the write still failed
+}
+
+enum ImportMode {
+  CREATE_ONLY // an existing match is skipped, never touched
+  UPSERT // an existing match is updated in place
+}
+
+model ImportJob {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  campusId String @db.Uuid
+
+  entity ImportEntity
+  status ImportJobStatus @default(DRAFT)
+  mode   ImportMode      @default(CREATE_ONLY)
+
+  // Provenance — the system this data came out of ("Zeraki", "Edufy").
+  // Stamped onto every record the job creates.
+  sourceSystem String? @db.VarChar(60)
+
+  // The uploaded file, kept in object storage for re-download and audit.
+  fileKey  String? @db.VarChar(500)
+  fileName String? @db.VarChar(255)
+
+  // Context the rows are interpreted against. Results and invoices need a
+  // year; a file of term-scoped rows needs a term. Held on the job rather
+  // than repeated on every row.
+  academicYearId String? @db.Uuid
+  termId         String? @db.Uuid
+
+  // Header row of the source file, in source order — lets the UI show the
+  // mapping and lets re-validation detect a changed file shape.
+  columns Json?
+
+  totalRows    Int @default(0)
+  validRows    Int @default(0)
+  invalidRows  Int @default(0)
+  importedRows Int @default(0)
+  skippedRows  Int @default(0)
+  failedRows   Int @default(0)
+
+  // Set when the job itself dies (unparseable file, aborted commit) as
+  // opposed to individual rows failing.
+  error String? @db.Text
+
+  createdBy   String    @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  validatedAt DateTime?
+  committedAt DateTime?
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  campus       Campus        @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  term         AcademicTerm? @relation(fields: [termId], references: [id], onDelete: SetNull)
+  creator      User          @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  rows         ImportRow[]
+
+  @@index([tenantId])
+  @@index([tenantId, entity])
+  @@index([tenantId, status])
+  @@map("import_jobs")
+}
+
+model ImportRow {
+  id       String @id @default(uuid()) @db.Uuid
+  jobId    String @db.Uuid
+  tenantId String @db.Uuid
+
+  // 1-based line number in the source file, excluding the header — the number
+  // the school sees in their spreadsheet.
+  rowNumber Int
+
+  // The source row exactly as it arrived, keyed by header. Never mutated.
+  raw        Json
+  // Post-validation values: trimmed, type-coerced, with references resolved
+  // to GridLearnia ids. This is what commit actually writes.
+  normalized Json?
+
+  status ImportRowStatus @default(PENDING)
+  // [{ field, message }] — every problem with the row, not just the first,
+  // so a school can fix a line in one pass.
+  errors Json?
+
+  // The row this one created or updated, once committed.
+  targetId String? @db.Uuid
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  job ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, rowNumber])
+  @@index([jobId, status])
+  @@index([tenantId])
+  @@map("import_rows")
 }

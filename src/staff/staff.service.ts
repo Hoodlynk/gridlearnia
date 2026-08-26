@@ -71,6 +71,48 @@ export class StaffService {
     });
   }
 
+  /**
+   * The same roster as {@link list}, but selecting the fields a printed staff
+   * list needs (middle name, phone). Kept separate so the export can grow
+   * columns without changing what the staff screen receives.
+   */
+  async listForExport(
+    tenantId: string,
+    filters: { search?: string; departmentId?: string; status?: string },
+  ) {
+    const search = filters.search?.trim();
+    return this.prisma.staff.findMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
+        ...(filters.status ? { status: filters.status as never } : {}),
+        ...(search
+          ? {
+              OR: [
+                { firstName: { contains: search, mode: 'insensitive' } },
+                { lastName: { contains: search, mode: 'insensitive' } },
+                { staffNumber: { contains: search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        staffNumber: true,
+        title: true,
+        firstName: true,
+        middleName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        employmentType: true,
+        status: true,
+        department: { select: { name: true } },
+      },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+    });
+  }
+
   async get(tenantId: string, id: string) {
     const staff = await this.prisma.staff.findFirst({
       where: { id, tenantId, deletedAt: null },

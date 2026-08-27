@@ -13,7 +13,11 @@ import {
   Matches,
   ValidateNested,
 } from 'class-validator';
-import { SECTION_OPTIONS } from '../../tenants/academic-provisioning';
+import {
+  EDUCATION_SYSTEM_CODES,
+  MAX_SECTIONS,
+  SECTION_OPTIONS,
+} from '../../tenants/academic-provisioning';
 import { SchoolRequestDocumentDto } from './school-request-document.dto';
 
 export class CreateSchoolRequestDto {
@@ -64,14 +68,25 @@ export class CreateSchoolRequestDto {
   phone: string;
 
   @ApiPropertyOptional({
+    enum: EDUCATION_SYSTEM_CODES,
+    example: 'KE',
+    description:
+      'The education system the school runs — an ISO 3166-1 alpha-2 country code, or an INT-* international curriculum. Decides which `sections` are valid.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsIn(EDUCATION_SYSTEM_CODES)
+  educationSystem?: string;
+
+  @ApiPropertyOptional({
     enum: SECTION_OPTIONS,
     isArray: true,
     description:
-      'Education bands the school offers — become Sections on approval',
+      'Education bands the school offers — become Sections on approval. Must be bands the chosen `educationSystem` offers.',
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(SECTION_OPTIONS.length)
+  @ArrayMaxSize(MAX_SECTIONS)
   @IsString({ each: true })
   @IsIn([...SECTION_OPTIONS], { each: true })
   sections?: string[];

@@ -12,7 +12,11 @@ import {
   Matches,
   ValidateNested,
 } from 'class-validator';
-import { SECTION_OPTIONS } from '../../tenants/academic-provisioning';
+import {
+  EDUCATION_SYSTEM_CODES,
+  MAX_SECTIONS,
+  SECTION_OPTIONS,
+} from '../../tenants/academic-provisioning';
 import { SchoolRequestDocumentDto } from './school-request-document.dto';
 
 /**
@@ -66,10 +70,16 @@ export class SaveDraftDto {
   })
   phone: string;
 
+  @ApiPropertyOptional({ enum: EDUCATION_SYSTEM_CODES, example: 'KE' })
+  @IsOptional()
+  @IsString()
+  @IsIn(EDUCATION_SYSTEM_CODES)
+  educationSystem?: string;
+
   @ApiPropertyOptional({ enum: SECTION_OPTIONS, isArray: true })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(SECTION_OPTIONS.length)
+  @ArrayMaxSize(MAX_SECTIONS)
   @IsString({ each: true })
   @IsIn([...SECTION_OPTIONS], { each: true })
   sections?: string[];

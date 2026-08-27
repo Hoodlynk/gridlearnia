@@ -22,6 +22,7 @@ import { RbacService } from '../rbac/rbac.service';
 import {
   buildDefaultAcademicYear,
   orderedSections,
+  sectionsNotOffered,
 } from '../tenants/academic-provisioning';
 import { DEFAULT_MODULE_STATE } from '../tenants/tenant-modules.constants';
 import { StorageService } from '../storage/storage.service';
@@ -38,6 +39,7 @@ const requestSelect = {
   idType: true,
   idNumber: true,
   phone: true,
+  educationSystem: true,
   sections: true,
   reason: true,
   reviewedAt: true,
@@ -126,6 +128,7 @@ export class SchoolRequestsService {
         'School name must contain letters or numbers',
       );
     }
+    this.assertSectionsMatchSystem(dto.educationSystem, dto.sections);
 
     const documents = dto.documents ?? [];
     await this.assertDocumentKeysValid(userId, documents);
@@ -138,6 +141,7 @@ export class SchoolRequestsService {
       idType: dto.idType,
       idNumber: dto.idNumber,
       phone: dto.phone,
+      educationSystem: dto.educationSystem ?? null,
       sections: dto.sections ?? [],
     };
     const documentRows = documents.map((doc) => ({
@@ -263,6 +267,7 @@ export class SchoolRequestsService {
         'School name must contain letters or numbers',
       );
     }
+    this.assertSectionsMatchSystem(dto.educationSystem, dto.sections);
 
     await this.assertSubdomainAvailable(dto.subdomain);
     await this.assertNameAvailable(nameKey);
@@ -278,6 +283,7 @@ export class SchoolRequestsService {
         idType: dto.idType,
         idNumber: dto.idNumber,
         phone: dto.phone,
+        educationSystem: dto.educationSystem ?? null,
         sections: dto.sections ?? [],
         documents: {
           create: dto.documents.map((doc) => ({
@@ -335,6 +341,26 @@ export class SchoolRequestsService {
    * apply. Editing/resubmitting an existing sent-back request is unaffected
    * — this only gates starting a new application.
    */
+  /**
+   * The section checkboxes an applicant sees come from the education system
+   * they picked, so a mismatch means a hand-rolled request (or a client that
+   * let the system change without clearing the picks). Reject it here rather
+   * than provision a Ugandan school with Kenyan bands. Requests with no
+   * system set skip this — the DTO already limits them to known band names.
+   */
+  private assertSectionsMatchSystem(
+    educationSystem: string | undefined,
+    sections: string[] | undefined,
+  ): void {
+    const stray = sectionsNotOffered(educationSystem, sections ?? []);
+    if (stray.length > 0) {
+      const subject = stray.length === 1 ? 'is not a level' : 'are not levels';
+      throw new BadRequestException(
+        `${stray.join(', ')} ${subject} offered by the selected education system`,
+      );
+    }
+  }
+
   private async assertNotRejectionLocked(userId: string): Promise<void> {
     const rejections = await this.prisma.schoolRequest.count({
       where: { userId, status: SchoolRequestStatus.REJECTED },

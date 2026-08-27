@@ -324,6 +324,11 @@ model SchoolRequest {
   idNumber          String?         @db.VarChar(50)
   phone             String?         @db.VarChar(30)
 
+  // Which education system the applicant picked — an ISO 3166-1 alpha-2
+  // country code (KE, UG, TZ...) or an INT-* international curriculum key.
+  // Decides which bands they were offered below. Null on older requests.
+  educationSystem String? @db.VarChar(20)
+
   // Education bands the applicant says the school offers (e.g. Primary,
   // Secondary). On approval these become Section rows under the main campus.
   // Empty = the applicant skipped the picker; they set structure up later.

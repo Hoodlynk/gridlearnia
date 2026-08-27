@@ -26,9 +26,19 @@ export default () => ({
   // must be verified in Mailgun.
   mail: {
     apiKey: process.env.MAILGUN_API_KEY,
+    // Mailgun is region-partitioned: an EU account rejects US-endpoint calls
+    // with a 401 that is indistinguishable from a bad key. Default to US.
+    apiBaseUrl: process.env.MAILGUN_API_BASE_URL ?? 'https://api.mailgun.net',
     fromName: process.env.EMAIL_FROM_NAME ?? 'GridLearnia',
     fromAddress: process.env.EMAIL_FROM_ADDRESS ?? '',
     sendingDomain: (process.env.EMAIL_FROM_ADDRESS ?? '').split('@')[1] ?? '',
+
+    // Failover backup. Resend sends under the same From header, so
+    // EMAIL_FROM_ADDRESS's domain must be verified in Resend too.
+    resendApiKey: process.env.RESEND_API_KEY,
+    primaryProvider: process.env.EMAIL_PRIMARY_PROVIDER ?? 'mailgun',
+    backupProvider: process.env.EMAIL_BACKUP_PROVIDER ?? 'resend',
+    failoverEnabled: process.env.EMAIL_FAILOVER_ENABLED !== 'false',
   },
 
   storage: {

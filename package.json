@@ -44,8 +44,8 @@
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/jwt": "^11.0.0",
-    "@nestjs/platform-fastify": "^11.0.0",
-    "@nestjs/swagger": "^11.0.0",
+    "@nestjs/platform-fastify": "^11.2.3",
+    "@nestjs/swagger": "^11.4.7",
     "@prisma/client": "^5.20.0",
     "bcrypt": "^5.1.1",
     "class-transformer": "^0.5.1",
@@ -54,6 +54,7 @@
     "mailgun.js": "^14.0.0",
     "pdfkit": "^0.20.1",
     "reflect-metadata": "^0.2.2",
+    "resend": "^6.24.0",
     "rxjs": "^7.8.1"
   },
   "devDependencies": {

@@ -1,7 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import Mailgun from 'mailgun.js';
-import formData from 'form-data';
 import { invitationTemplate } from './templates/invitation.template';
 import { timetableSwapTemplate } from './templates/timetable-swap.template';
 import { loginCodeTemplate } from './templates/login-code.template';
@@ -12,9 +10,13 @@ import {
   schoolRejectedTemplate,
 } from './templates/school-review.template';
 import { verifyEmailTemplate } from './templates/verify-email.template';
-
-/** Cap a hung Mailgun connection so fire-and-forget sends can't leak. */
-const SEND_TIMEOUT_MS = 30_000;
+import { MailgunProvider } from './providers/mailgun.provider';
+import { ResendProvider } from './providers/resend.provider';
+import {
+  isProviderName,
+  type EmailProvider,
+  type EmailProviderName,
+} from './providers/types';
 
 interface MailMessage {
   to: string;
@@ -24,27 +26,40 @@ interface MailMessage {
 }
 
 /**
- * Outbound email via the Mailgun SDK. Sends are fire-and-forget:
- * a Mailgun outage must never fail a registration or resend request.
- * Unconfigured (no MAILGUN_API_KEY / EMAIL_FROM_ADDRESS) the service logs
- * instead of sending, so the flow stays testable in development.
+ * Outbound email with provider failover. Sends are fire-and-forget: a provider
+ * outage must never fail a registration or resend request.
  *
- * The sending domain is derived from EMAIL_FROM_ADDRESS rather than configured
- * separately, so it can never drift from the From header. The client is
- * created lazily on first send.
+ * Delivery is attempted against the primary provider first and, when failover
+ * is enabled, falls back to the backup on any error. Both providers send under
+ * the identical From header, so the same domain must be verified in each.
+ *
+ * With no provider configured the message is logged instead of sent, so the
+ * flow stays exercisable in development.
  */
 @Injectable()
-export class MailService {
+export class MailService implements OnModuleInit {
   private readonly logger = new Logger(MailService.name);
-  private readonly apiKey?: string;
-  private readonly sendingDomain: string;
+  private readonly providers: Record<EmailProviderName, EmailProvider>;
+  private readonly primary: EmailProviderName;
+  private readonly backup: EmailProviderName;
+  private readonly failoverEnabled: boolean;
   private readonly from: string;
   private readonly appUrl: string;
-  private client: ReturnType<Mailgun['client']> | null = null;
 
-  constructor(configService: ConfigService) {
-    this.apiKey = configService.get<string>('mail.apiKey');
-    this.sendingDomain = configService.get<string>('mail.sendingDomain') ?? '';
+  constructor(
+    configService: ConfigService,
+    mailgun: MailgunProvider,
+    resend: ResendProvider,
+  ) {
+    this.providers = { mailgun, resend };
+
+    const primary = configService.get<string>('mail.primaryProvider');
+    const backup = configService.get<string>('mail.backupProvider');
+    this.primary = isProviderName(primary) ? primary : 'mailgun';
+    this.backup = isProviderName(backup) ? backup : 'resend';
+    this.failoverEnabled =
+      configService.get<boolean>('mail.failoverEnabled') ?? true;
+
     const fromName = configService.get<string>('mail.fromName') ?? 'GridLearnia';
     const fromAddress = configService.get<string>('mail.fromAddress') ?? '';
     this.from = `${fromName} <${fromAddress}>`;
@@ -53,13 +68,24 @@ export class MailService {
 
     if (!this.isConfigured) {
       this.logger.warn(
-        'Mailgun is not configured (MAILGUN_API_KEY / EMAIL_FROM_ADDRESS) — emails are logged, not sent',
+        'No email provider is configured (EMAIL_FROM_ADDRESS plus MAILGUN_API_KEY and/or RESEND_API_KEY) — emails are logged, not sent',
       );
     }
   }
 
+  /** Providers to try, in order, skipping any without credentials. */
+  private get candidates(): EmailProvider[] {
+    const order: EmailProviderName[] = [this.primary];
+    if (this.failoverEnabled && this.backup !== this.primary) {
+      order.push(this.backup);
+    }
+    return order
+      .map((name) => this.providers[name])
+      .filter((provider) => provider?.isConfigured());
+  }
+
   get isConfigured(): boolean {
-    return Boolean(this.apiKey && this.sendingDomain);
+    return this.candidates.length > 0;
   }
 
   verificationLink(token: string): string {
@@ -174,21 +200,14 @@ export class MailService {
     await this.send({ to, subject, text, html });
   }
 
-  private getClient(): ReturnType<Mailgun['client']> {
-    if (!this.client) {
-      const mailgun = new Mailgun(formData);
-      this.client = mailgun.client({
-        username: 'api',
-        key: this.apiKey as string,
-        timeout: SEND_TIMEOUT_MS,
-      });
-      this.logger.log(`Mailgun client initialized (domain=${this.sendingDomain})`);
-    }
-    return this.client;
-  }
-
+  /**
+   * Try each configured provider in turn, returning on the first success.
+   * Never throws — a total email outage must not fail the calling request.
+   */
   private async send(message: MailMessage): Promise<void> {
-    if (!this.isConfigured) {
+    const candidates = this.candidates;
+
+    if (candidates.length === 0) {
       // Dev fallback: surface the content so the flow can be exercised.
       this.logger.log(
         `[mail:not-sent] to=${message.to} subject="${message.subject}"\n${message.text}`,
@@ -196,24 +215,64 @@ export class MailService {
       return;
     }
 
-    try {
-      const result = await this.getClient().messages.create(
-        this.sendingDomain,
-        {
-          from: this.from,
-          to: message.to,
-          subject: message.subject,
-          text: message.text,
-          ...(message.html ? { html: message.html } : {}),
-        },
-      );
-      if (!result.id) {
-        this.logger.error(`Mailgun returned no message id for to=${message.to}`);
+    let lastError = 'Unknown error';
+
+    for (const provider of candidates) {
+      try {
+        const messageId = await provider.send({ ...message, from: this.from });
+        if (provider.name !== this.primary) {
+          this.logger.warn(
+            `Email to=${message.to} sent via BACKUP provider ${provider.name} (${this.primary} failed: ${lastError})`,
+          );
+        } else {
+          this.logger.log(
+            `Email sent via ${provider.name} to=${message.to} id=${messageId}`,
+          );
+        }
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        this.logger.error(
+          `Email send failed via ${provider.name} to=${message.to}: ${lastError}`,
+        );
+        // Loop continues to the backup provider (if any).
       }
-    } catch (error) {
-      this.logger.error(
-        `Mailgun send failed to=${message.to}: ${error instanceof Error ? error.message : error}`,
-      );
     }
+
+    this.logger.error(
+      `Email to=${message.to} NOT DELIVERED — all providers failed. Last error: ${lastError}`,
+    );
+  }
+
+  /**
+   * Verify every configured provider's credentials at boot instead of
+   * discovering they are dead on the first user-facing send. Never throws: a
+   * provider outage at deploy time must not stop the API from starting.
+   */
+  async onModuleInit(): Promise<void> {
+    const candidates = this.candidates;
+    if (candidates.length === 0) {
+      return;
+    }
+
+    await Promise.all(
+      candidates.map(async (provider) => {
+        const role = provider.name === this.primary ? 'primary' : 'backup';
+        try {
+          await provider.verify();
+          this.logger.log(
+            `Email provider ${provider.name} (${role}) credentials verified`,
+          );
+        } catch (error) {
+          this.logger.error(
+            `Email provider ${provider.name} (${role}) credential check FAILED: ` +
+              `${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }),
+    );
+
+    const usable = candidates.map((p) => p.name).join(' -> ');
+    this.logger.log(`Email delivery order: ${usable}`);
   }
 }

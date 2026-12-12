@@ -93,7 +93,7 @@ export class TeachingAssignmentsService {
     if (!assignment) {
       throw new NotFoundException('Teaching assignment not found');
     }
-    await this.prisma.teachingAssignment.delete({ where: { id } });
+    await this.prisma.teachingAssignment.delete({ where: { id, tenantId } });
     return { id };
   }
 
@@ -109,7 +109,7 @@ export class TeachingAssignmentsService {
       await this.assertStaff(tenantId, dto.staffId);
     }
     return this.prisma.class.update({
-      where: { id: dto.classId },
+      where: { id: dto.classId, tenantId },
       data: { classTeacherId: dto.staffId ?? null },
       select: {
         id: true,

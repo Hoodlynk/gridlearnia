@@ -97,7 +97,7 @@ export class AssessmentService {
       await this.assertTerm(existing.academicYearId, dto.termId);
     }
     const updated = await this.prisma.assessment.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.maxScore !== undefined ? { maxScore: dto.maxScore } : {}),
@@ -114,7 +114,7 @@ export class AssessmentService {
   async remove(tenantId: string, id: string) {
     await this.getOwned(tenantId, id);
     await this.prisma.assessment.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };
@@ -125,7 +125,7 @@ export class AssessmentService {
   async scores(tenantId: string, assessmentId: string) {
     const assessment = await this.getOwned(tenantId, assessmentId);
     const maxScore = Number(assessment.maxScore);
-    const bands = await this.bandsForClass(assessment.classId);
+    const bands = await this.bandsForClass(tenantId, assessment.classId);
 
     const enrollments = await this.prisma.enrollment.findMany({
       where: { tenantId, classId: assessment.classId, status: 'ENROLLED' },
@@ -205,6 +205,7 @@ export class AssessmentService {
               assessmentId,
               enrollmentId: e.enrollmentId,
             },
+            tenantId,
           },
           create: {
             tenantId,
@@ -256,7 +257,7 @@ export class AssessmentService {
     if (!enrollment) {
       throw new NotFoundException('Enrollment not found');
     }
-    const bands = await this.bandsForClass(enrollment.classId);
+    const bands = await this.bandsForClass(tenantId, enrollment.classId);
 
     const scoreRows = await this.prisma.assessmentScore.findMany({
       where: {
@@ -371,9 +372,9 @@ export class AssessmentService {
     }
   }
 
-  private async bandsForClass(classId: string) {
+  private async bandsForClass(tenantId: string, classId: string) {
     const cls = await this.prisma.class.findUnique({
-      where: { id: classId },
+      where: { id: classId, tenantId },
       select: {
         grade: {
           select: {

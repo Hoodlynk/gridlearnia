@@ -1,4 +1,4 @@
-import { ValidationPipe, VersioningType, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import {
@@ -6,12 +6,10 @@ import {
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import helmet from '@fastify/helmet';
-import multipart from '@fastify/multipart';
-import { DOCUMENT_MAX_BYTES } from './school-requests/dto/school-request-document.dto';
 import { randomUUID } from 'crypto';
 import { IncomingMessage } from 'http';
 import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
 
 // Heroku's router already tags every request with a UUID in X-Request-ID —
 // reuse it so our logs correlate with router logs; otherwise mint our own.
@@ -21,9 +19,12 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9+/=_.-]{8,128}$/;
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    // trustProxy is required behind Heroku's router so req.ip is the client IP
+    // trustProxy is required behind Heroku's router so req.ip is the client IP.
+    // `true` trusts every X-Forwarded-For hop, which lets a direct caller pick
+    // its own IP (and dodge per-IP rate limits). Set TRUST_PROXY to the hop
+    // count (e.g. 1) or the proxy's IPs/CIDRs in production.
     new FastifyAdapter({
-      trustProxy: true,
+      trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
       genReqId: (req: IncomingMessage) => {
         const incoming = req.headers['x-request-id'];
         return typeof incoming === 'string' &&
@@ -37,28 +38,15 @@ async function bootstrap(): Promise<void> {
   const config = app.get(ConfigService);
   const logger = new Logger('Bootstrap');
 
-  await app.register(helmet);
-  // KYC documents arrive as multipart and are streamed to object storage
-  // server-side (the browser never talks to Spaces — no bucket CORS needed).
-  await app.register(multipart, {
-    limits: { fileSize: DOCUMENT_MAX_BYTES, files: 1 },
-  });
-  app.enableCors({
-    origin: config.getOrThrow<string[]>('cors.allowedOrigins'),
-    credentials: true,
-  });
+  await configureApp(app);
 
-  app.setGlobalPrefix('api');
-  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  if (config.get('env') === 'production' && !process.env.TRUST_PROXY) {
+    // trustProxy=true believes every X-Forwarded-For hop: anyone who can
+    // reach the API directly picks their own IP and slips the per-IP limits.
+    logger.warn(
+      'TRUST_PROXY is not set: every X-Forwarded-For hop is trusted. Set it to the number of proxies in front of the API (or their CIDRs). See .env.example.',
+    );
+  }
 
   app.enableShutdownHooks();
 
@@ -81,3 +69,26 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap();
+
+/**
+ * TRUST_PROXY: unset/"true" → trust every hop (legacy), "false" → none,
+ * "2" → the nearest 2 hops, else a comma list of proxy IPs/CIDRs (strictest).
+ *
+ * A hop count is given to Fastify as a function: since 5.12.1 Fastify treats
+ * a bare number as "trust nothing", which would make every request appear to
+ * come from the router and put all users in one rate-limit bucket. Counting
+ * hops is safe only while the API is reachable solely through those proxies
+ * (e.g. Heroku's router); when the proxies' addresses are known, list them.
+ */
+function parseTrustProxy(
+  value: string | undefined,
+): boolean | string[] | ((address: string, hop: number) => boolean) {
+  const v = value?.trim();
+  if (!v || v === 'true') return true;
+  if (v === 'false') return false;
+  if (/^\d+$/.test(v)) {
+    const hops = Number(v);
+    return (_address, hop) => hop < hops;
+  }
+  return v.split(',').map((s) => s.trim()).filter(Boolean);
+}

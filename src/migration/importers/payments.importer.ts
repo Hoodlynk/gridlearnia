@@ -196,7 +196,7 @@ export const paymentsImporter: EntityImporter = {
       // second allocation on top of the first.
       await db.paymentAllocation.deleteMany({ where: { paymentId: matchedId } });
       await db.payment.update({
-        where: { id: matchedId },
+        where: { id: matchedId, tenantId: ctx.tenantId },
         data: { ...data, allocatedAmount: ZERO },
       });
       paymentId = matchedId;
@@ -247,10 +247,10 @@ export const paymentsImporter: EntityImporter = {
       }
 
       for (const invoiceId of touched) {
-        await recomputeInvoiceTotals(db, invoiceId);
+        await recomputeInvoiceTotals(db, ctx.tenantId, invoiceId);
       }
       await db.payment.update({
-        where: { id: paymentId },
+        where: { id: paymentId, tenantId: ctx.tenantId },
         data: { allocatedAmount: money(amount.minus(left)) },
       });
     }
@@ -269,7 +269,7 @@ const resolveTargets = async (
 ) => {
   if (invoiceId) {
     const invoice = await db.invoice.findUnique({
-      where: { id: invoiceId },
+      where: { id: invoiceId, tenantId },
       select: { id: true, balance: true },
     });
     return invoice ? [invoice] : [];

@@ -182,7 +182,7 @@ export const feeStructuresImporter: EntityImporter = {
 
     if (matchedId) {
       const updated = await db.feeItem.update({
-        where: { id: matchedId },
+        where: { id: matchedId, tenantId: ctx.tenantId },
         data: itemData,
         select: { id: true },
       });

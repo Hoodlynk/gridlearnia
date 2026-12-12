@@ -142,7 +142,7 @@ export class TimetablesService {
     }
 
     return this.prisma.timetable.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.termId !== undefined ? { termId: dto.termId } : {}),
@@ -193,13 +193,13 @@ export class TimetablesService {
       // the transaction means a clash rolls the whole publish back.
       if (predecessor) {
         await tx.timetable.update({
-          where: { id: predecessor.id },
+          where: { id: predecessor.id, tenantId },
           data: { effectiveTo: addDays(from, -1) },
         });
       }
       await this.assertNoOverlap(tx, tenantId, from, to, id);
       await tx.timetable.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           status: 'PUBLISHED',
           publishedAt: new Date(),
@@ -217,7 +217,7 @@ export class TimetablesService {
       return this.getOne(tenantId, id);
     }
     return this.prisma.timetable.update({
-      where: { id },
+      where: { id, tenantId },
       data: { status: 'ARCHIVED' },
       select: timetableSelect,
     });
@@ -231,7 +231,7 @@ export class TimetablesService {
       );
     }
     await this.prisma.timetable.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

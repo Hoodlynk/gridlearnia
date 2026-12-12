@@ -111,7 +111,7 @@ export class FeeStructuresService {
       }
 
       return tx.feeStructure.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.description !== undefined
@@ -132,7 +132,7 @@ export class FeeStructuresService {
     if (!structure) throw new NotFoundException('Fee structure not found');
 
     await this.prisma.feeStructure.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date(), isActive: false },
     });
     return { deleted: true };

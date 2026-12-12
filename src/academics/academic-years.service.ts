@@ -80,7 +80,7 @@ export class AcademicYearsService {
     this.assertRange(start, end);
 
     return this.prisma.academicYear.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.startDate !== undefined
@@ -105,7 +105,7 @@ export class AcademicYearsService {
         data: terms.map((term) => ({ ...term, academicYearId: id })),
       });
       return tx.academicYear.findUniqueOrThrow({
-        where: { id },
+        where: { id, tenantId },
         select: yearSelect,
       });
     });
@@ -119,7 +119,7 @@ export class AcademicYearsService {
         data: { isCurrent: false },
       });
       return tx.academicYear.update({
-        where: { id },
+        where: { id, tenantId },
         data: { isCurrent: true },
         select: yearSelect,
       });
@@ -138,7 +138,7 @@ export class AcademicYearsService {
         'This year has classes — delete or move them before removing the year',
       );
     }
-    await this.prisma.academicYear.delete({ where: { id } });
+    await this.prisma.academicYear.delete({ where: { id, tenantId } });
     return { id: existing.id };
   }
 

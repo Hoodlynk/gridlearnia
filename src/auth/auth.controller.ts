@@ -23,6 +23,7 @@ import { AuthService } from './auth.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { SwitchSchoolDto } from './dto/switch-school.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ResendTwoFactorDto } from './dto/resend-two-factor.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
@@ -38,6 +39,9 @@ export class AuthController {
   ) {}
 
   @Public()
+  // Sign-up necessarily says "already registered"; a tight bucket keeps that
+  // from being usable as a bulk email-existence oracle.
+  @RateLimit(perMinute(5))
   @Post('register')
   @ApiOperation({
     summary:
@@ -111,6 +115,39 @@ export class AuthController {
 
   @Public()
   @RateLimit(perMinute(10))
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Sign out this device: revokes the sign-in the refresh token belongs to',
+  })
+  logout(@Body() dto: RefreshTokenDto) {
+    return this.authService.logout(dto.refreshToken);
+  }
+
+  @RateLimit(perMinute(5))
+  @Post('logout-all')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Sign out every device: revokes all refresh tokens and all access tokens',
+  })
+  logoutAll(@CurrentUser() user: SafeUser) {
+    return this.authService.logoutEverywhere(user.id);
+  }
+
+  @RateLimit(perMinute(20))
+  @Post('switch-school')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Act in another of your schools: returns new tokens for that school',
+  })
+  switchSchool(@CurrentUser() user: SafeUser, @Body() dto: SwitchSchoolDto) {
+    return this.authService.switchSchool(user.id, dto.tenantId, dto.refreshToken);
+  }
+
+  @Public()
+  @RateLimit(perMinute(10))
   @Post('verify-email')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Confirm an email address with the token from the link' })
@@ -159,7 +196,10 @@ export class AuthController {
     @CurrentUser() user: SafeUser,
     @CurrentTenant() tenant: Tenant | null,
   ) {
-    const access = await this.rbacService.getAccess(user.id);
+    const [access, schools] = await Promise.all([
+      this.rbacService.getAccess(user.id, tenant?.id ?? null),
+      this.authService.listSchools(user.id),
+    ]);
     return {
       id: user.id,
       email: user.email,
@@ -171,6 +211,8 @@ export class AuthController {
       tenant: tenant
         ? { id: tenant.id, name: tenant.name, subdomain: tenant.subdomain }
         : null,
+      // Schools the user can switch to (POST /auth/switch-school).
+      schools,
     };
   }
 }

@@ -272,7 +272,7 @@ export class TimetableSetupService {
     }
     try {
       return await this.prisma.room.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
           ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -290,7 +290,7 @@ export class TimetableSetupService {
   async removeRoom(tenantId: string, id: string) {
     await this.getOwnedRoom(tenantId, id);
     await this.prisma.room.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };
@@ -338,7 +338,7 @@ export class TimetableSetupService {
     }
 
     return this.prisma.teachingAssignment.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.periodsPerWeek !== undefined
           ? { periodsPerWeek: dto.periodsPerWeek }
@@ -410,7 +410,7 @@ export class TimetableSetupService {
       }
       if (dto.maxPeriodsPerDay !== undefined) {
         await tx.staff.update({
-          where: { id: staffId },
+          where: { id: staffId, tenantId },
           data: { maxPeriodsPerDay: dto.maxPeriodsPerDay },
         });
       }

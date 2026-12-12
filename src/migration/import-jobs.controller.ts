@@ -23,6 +23,7 @@ import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
 import { SafeUser } from '../common/types';
+import { firstFile } from '../common/utils/multipart';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
 import { CreateImportJobDto } from './dto/import-job.dto';
 import { ImportJobsService } from './import-jobs.service';
@@ -126,7 +127,7 @@ export class ImportJobsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: FastifyRequest,
   ) {
-    const file = await req.file();
+    const file = await firstFile(req);
     if (!file) throw new BadRequestException('No file uploaded');
 
     let buffer: Buffer;

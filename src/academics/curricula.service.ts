@@ -78,7 +78,7 @@ export class CurriculaService {
   async update(tenantId: string, id: string, dto: UpdateCurriculumDto) {
     await this.getOwned(tenantId, id);
     return this.prisma.curriculum.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.country !== undefined
@@ -99,7 +99,7 @@ export class CurriculaService {
         'This curriculum is assigned to a section — reassign those sections first',
       );
     }
-    await this.prisma.curriculum.delete({ where: { id } });
+    await this.prisma.curriculum.delete({ where: { id, tenantId } });
     return { id };
   }
 
@@ -132,7 +132,7 @@ export class CurriculaService {
       await this.assertSubjectCodeFree(curriculumId, code);
     }
     return this.prisma.subject.update({
-      where: { id: subjectId },
+      where: { id: subjectId, tenantId },
       data: {
         ...(code !== undefined ? { code } : {}),
         ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -154,7 +154,7 @@ export class CurriculaService {
     if (!subject) {
       throw new NotFoundException('Subject not found');
     }
-    await this.prisma.subject.delete({ where: { id: subjectId } });
+    await this.prisma.subject.delete({ where: { id: subjectId, tenantId } });
     return { id: subjectId };
   }
 

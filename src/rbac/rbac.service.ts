@@ -36,15 +36,25 @@ export class RbacService {
     private readonly auditService: AuditService,
   ) {}
 
-  /** Resolve a user's role keys + flattened permission set (cached ~60s). */
-  async getAccess(userId: string): Promise<UserAccess> {
-    const hit = this.cache.get(userId);
+  /**
+   * Resolve a user's role keys + flattened permission set in one school
+   * (cached ~60s). Grants are per school, so the same person can be a
+   * TEACHER in one school and a PARENT in another; platform grants
+   * (SUPER_ADMIN, tenantId null) apply everywhere. tenantId null = platform
+   * grants only.
+   */
+  async getAccess(userId: string, tenantId: string | null): Promise<UserAccess> {
+    const cacheKey = `${userId}|${tenantId ?? '-'}`;
+    const hit = this.cache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
       return hit;
     }
 
     const assignments = await this.prisma.userRole.findMany({
-      where: { userId },
+      where: {
+        userId,
+        OR: [{ tenantId: null }, ...(tenantId ? [{ tenantId }] : [])],
+      },
       include: {
         role: {
           include: { permissions: { include: { permission: true } } },
@@ -66,7 +76,7 @@ export class RbacService {
       permissions,
       expiresAt: Date.now() + CACHE_TTL_MS,
     };
-    this.cache.set(userId, entry);
+    this.cache.set(cacheKey, entry);
     return entry;
   }
 
@@ -79,8 +89,12 @@ export class RbacService {
     return access.permissions.has(`${module}:manage`);
   }
 
+  /** Drop a user's cached access in every school. */
   invalidate(userId: string): void {
-    this.cache.delete(userId);
+    const prefix = `${userId}|`;
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(prefix)) this.cache.delete(key);
+    }
   }
 
   /** Drop every cached access set — for changes that affect many users. */
@@ -113,22 +127,20 @@ export class RbacService {
       throw new ForbiddenException(`Role '${roleKey}' cannot be assigned`);
     }
 
-    await this.assertActorCanAdministerRole(actorId, roleKey);
+    await this.assertActorCanAdministerRole(tenantId, actorId, roleKey);
 
-    const user = await this.prisma.user.findFirst({
-      where: { id: userId, tenantId, deletedAt: null },
-    });
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
+    const user = await this.findMember(tenantId, userId);
     const role = await this.resolveRole(tenantId, roleKey);
 
-    await this.prisma.userRole.upsert({
-      where: { userId_roleId: { userId, roleId: role.id } },
-      update: {},
-      create: { userId, roleId: role.id },
+    const existing = await this.prisma.userRole.findFirst({
+      where: { userId, roleId: role.id, tenantId },
+      select: { id: true },
     });
+    if (!existing) {
+      await this.prisma.userRole.create({
+        data: { userId, roleId: role.id, tenantId },
+      });
+    }
 
     void this.auditService.record({
       action: 'ROLE_ASSIGNED',
@@ -143,24 +155,45 @@ export class RbacService {
     });
 
     this.invalidate(userId);
-    return { roles: (await this.getAccess(userId)).roles };
+    return { roles: (await this.getAccess(userId, tenantId)).roles };
   }
 
   /** Would removing/deactivating this user leave the school without a root? */
   async isLastOrgAdmin(tenantId: string, userId: string): Promise<boolean> {
     const holdsRoot = await this.prisma.userRole.count({
-      where: { userId, role: { key: TENANT_ROOT_ROLE } },
+      where: { userId, tenantId, role: { key: TENANT_ROOT_ROLE } },
     });
     if (holdsRoot === 0) {
       return false;
     }
+    // Roots who can still act: active account, active membership.
     const totalRoots = await this.prisma.userRole.count({
       where: {
+        tenantId,
         role: { key: TENANT_ROOT_ROLE },
-        user: { tenantId, deletedAt: null, isActive: true },
+        user: {
+          deletedAt: null,
+          isActive: true,
+          memberships: { some: { tenantId, isActive: true, removedAt: null } },
+        },
       },
     });
     return totalRoots <= 1;
+  }
+
+  /** The user, if they are a current member of the school. */
+  private async findMember(tenantId: string, userId: string) {
+    const user = await this.prisma.user.findFirst({
+      where: {
+        id: userId,
+        deletedAt: null,
+        memberships: { some: { tenantId, removedAt: null } },
+      },
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
   }
 
   async removeRole(
@@ -169,7 +202,7 @@ export class RbacService {
     userId: string,
     roleKey: string,
   ): Promise<{ roles: string[] }> {
-    await this.assertActorCanAdministerRole(actorId, roleKey);
+    await this.assertActorCanAdministerRole(tenantId, actorId, roleKey);
 
     if (
       roleKey === TENANT_ROOT_ROLE &&
@@ -180,16 +213,11 @@ export class RbacService {
       );
     }
 
-    const user = await this.prisma.user.findFirst({
-      where: { id: userId, tenantId, deletedAt: null },
-    });
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
+    const user = await this.findMember(tenantId, userId);
 
     const role = await this.resolveRole(tenantId, roleKey);
     const deleted = await this.prisma.userRole.deleteMany({
-      where: { userId, roleId: role.id },
+      where: { userId, roleId: role.id, tenantId },
     });
     if (deleted.count === 0) {
       throw new BadRequestException(
@@ -209,7 +237,7 @@ export class RbacService {
     });
 
     this.invalidate(userId);
-    return { roles: (await this.getAccess(userId)).roles };
+    return { roles: (await this.getAccess(userId, tenantId)).roles };
   }
 
   /**
@@ -218,6 +246,7 @@ export class RbacService {
    * so a just-revoked admin can't ride the permission cache.
    */
   private async assertActorCanAdministerRole(
+    tenantId: string,
     actorId: string,
     roleKey: string,
   ): Promise<void> {
@@ -225,8 +254,8 @@ export class RbacService {
       return;
     }
     const [isOrgAdmin, isSuperAdmin] = await Promise.all([
-      this.holdsRole(actorId, ROLE_KEYS.ORGANIZATION_ADMIN),
-      this.holdsRole(actorId, ROLE_KEYS.SUPER_ADMIN),
+      this.holdsRole(actorId, ROLE_KEYS.ORGANIZATION_ADMIN, tenantId),
+      this.holdsRole(actorId, ROLE_KEYS.SUPER_ADMIN, null),
     ]);
     if (!isOrgAdmin && !isSuperAdmin) {
       throw new ForbiddenException(
@@ -235,10 +264,13 @@ export class RbacService {
     }
   }
 
-  /** Does the user hold the given role key? (uncached, for critical checks) */
-  async holdsRole(userId: string, roleKey: string): Promise<boolean> {
+  /**
+   * Does the user hold the role key in this school (tenantId) or as a
+   * platform grant (null)? Uncached, for critical checks.
+   */
+  async holdsRole(userId: string, roleKey: string, tenantId: string | null): Promise<boolean> {
     const count = await this.prisma.userRole.count({
-      where: { userId, role: { key: roleKey } },
+      where: { userId, tenantId, role: { key: roleKey } },
     });
     return count > 0;
   }
@@ -252,7 +284,9 @@ export class RbacService {
       },
       include: {
         permissions: { include: { permission: true } },
-        _count: { select: { users: true } },
+        // Count this school's grants only: a system role is shared by every
+        // school, and other schools' headcounts are none of this one's business.
+        _count: { select: { users: { where: { tenantId } } } },
       },
       orderBy: [{ isSystem: 'desc' }, { key: 'asc' }],
     });

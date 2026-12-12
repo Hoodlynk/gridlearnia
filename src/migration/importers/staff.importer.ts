@@ -208,7 +208,7 @@ export const staffImporter: EntityImporter = {
         return { targetId: matchedId, skipped: true };
       }
       const updated = await db.staff.update({
-        where: { id: matchedId },
+        where: { id: matchedId, tenantId: ctx.tenantId },
         data: {
           ...(n as Record<string, unknown>),
           sourceSystem: ctx.sourceSystem ?? null,

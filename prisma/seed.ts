@@ -339,14 +339,16 @@ async function seedRbac() {
   }
 }
 
-async function assignSystemRole(userId: string, key: string) {
+/** Grant a system role in a school (tenantId), or platform-wide (null). */
+async function assignSystemRole(userId: string, key: string, tenantId: string | null = null) {
   const role = await prisma.role.findFirst({ where: { key, tenantId: null } });
   if (!role) throw new Error(`System role ${key} not seeded`);
-  await prisma.userRole.upsert({
-    where: { userId_roleId: { userId, roleId: role.id } },
-    update: {},
-    create: { userId, roleId: role.id },
+  const granted = await prisma.userRole.findFirst({
+    where: { userId, roleId: role.id, tenantId },
   });
+  if (!granted) {
+    await prisma.userRole.create({ data: { userId, roleId: role.id, tenantId } });
+  }
 }
 
 /**
@@ -1028,8 +1030,13 @@ async function seedDemoSchool() {
       },
     });
 
+    await prisma.membership.upsert({
+      where: { userId_tenantId: { userId: user.id, tenantId: tenant.id } },
+      update: {},
+      create: { userId: user.id, tenantId: tenant.id },
+    });
     for (const key of roles) {
-      await assignSystemRole(user.id, key);
+      await assignSystemRole(user.id, key, tenant.id);
     }
     console.log(`   ${email} → ${roles.join(' + ')}`);
   }

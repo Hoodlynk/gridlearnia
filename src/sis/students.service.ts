@@ -141,7 +141,7 @@ export class StudentsService {
     }
     try {
       return await this.prisma.student.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
           ...(dto.admissionNumber !== undefined
@@ -182,7 +182,7 @@ export class StudentsService {
       );
     }
     await this.prisma.student.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

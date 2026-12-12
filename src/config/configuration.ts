@@ -1,12 +1,23 @@
+import { resolveJwtSecrets } from './jwt-secrets';
+
+function parseQuotaMode(value: string | undefined): 'monitor' | 'enforce' {
+  const mode = (value ?? 'monitor').trim().toLowerCase();
+  if (mode === 'monitor' || mode === 'enforce') return mode;
+  throw new Error(`TENANT_QUOTAS must be "monitor" or "enforce", got "${value}"`);
+}
+
 export default () => ({
   env: process.env.NODE_ENV ?? 'development',
   port: parseInt(process.env.PORT ?? '8080', 10),
 
   jwt: {
-    secret: process.env.JWT_SECRET,
-    refreshSecret: process.env.JWT_REFRESH_SECRET,
+    // Validated here so a weak or placeholder secret stops the boot in production.
+    ...resolveJwtSecrets(),
     expiresIn: process.env.JWT_EXPIRES_IN ?? '15m',
+    // Sliding lifetime of one refresh token…
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
+    // …and the absolute cap on a sign-in, however often it is refreshed.
+    sessionMaxDays: parseInt(process.env.SESSION_MAX_DAYS ?? '30', 10),
   },
 
   cors: {
@@ -52,8 +63,28 @@ export default () => ({
     rootPrefix: process.env.DO_SPACES_ROOT_PREFIX ?? 'Gridlearnia',
   },
 
+  // Plan limits per school (Tenant.maxUsers / maxStorageGb / maxApiCallsPerDay).
+  quotas: {
+    mode: parseQuotaMode(process.env.TENANT_QUOTAS),
+  },
+
+  offboarding: {
+    // A deleted school can be undeleted for this long; purging is refused
+    // until it has passed.
+    retentionDays: parseInt(process.env.TENANT_RETENTION_DAYS ?? '30', 10),
+  },
+
   throttle: {
     ttlMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS ?? '900000', 10),
+    // Per IP, for requests without a bearer token (sign-in, public pages).
     limit: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS ?? '100', 10),
+    // Requests with a bearer token are limited by who sends them, not where
+    // from: a whole school behind one NAT address must not share one bucket.
+    // Per signed-in user…
+    userLimit: parseInt(process.env.RATE_LIMIT_USER_MAX_REQUESTS ?? '300', 10),
+    // …per school (all its users together)…
+    schoolLimit: parseInt(process.env.RATE_LIMIT_SCHOOL_MAX_REQUESTS ?? '6000', 10),
+    // …and a loose per-IP ceiling so forged tokens can't flood unchecked.
+    authenticatedIpLimit: parseInt(process.env.RATE_LIMIT_AUTHENTICATED_IP_MAX_REQUESTS ?? '3000', 10),
   },
 });

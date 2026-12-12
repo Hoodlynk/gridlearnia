@@ -103,7 +103,7 @@ export const guardiansImporter: EntityImporter = {
     if (guardianId) {
       if (ctx.mode === ImportMode.UPSERT) {
         await db.guardian.update({
-          where: { id: guardianId },
+          where: { id: guardianId, tenantId: ctx.tenantId },
           data: { ...guardianData, sourceSystem: ctx.sourceSystem ?? null } as never,
         });
       }

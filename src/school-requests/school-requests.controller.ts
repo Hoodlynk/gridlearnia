@@ -21,6 +21,7 @@ import { FastifyRequest } from 'fastify';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequireVerifiedEmail } from '../common/decorators/require-verified-email.decorator';
 import { SafeUser } from '../common/types';
+import { firstFile } from '../common/utils/multipart';
 import { perMinute, RateLimit } from '../rate-limit/decorators/rate-limit.decorator';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
 import { CreateSchoolRequestDto } from './dto/create-school-request.dto';
@@ -73,7 +74,7 @@ export class SchoolRequestsController {
     @CurrentUser() user: SafeUser,
     @Req() req: FastifyRequest,
   ) {
-    const file = await req.file();
+    const file = await firstFile(req);
     if (!file) {
       throw new BadRequestException('Attach the document in the "file" field');
     }

@@ -167,7 +167,7 @@ export class SwapRequestsService {
     }
 
     const updated = await this.prisma.timetableSwapRequest.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         status: 'APPROVED',
         reviewedById: reviewerUserId,
@@ -188,7 +188,7 @@ export class SwapRequestsService {
   ) {
     await this.getPending(tenantId, id);
     const updated = await this.prisma.timetableSwapRequest.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         status: 'REJECTED',
         reviewedById: reviewerUserId,
@@ -212,7 +212,7 @@ export class SwapRequestsService {
       throw new ForbiddenException('You can only cancel your own requests');
     }
     return this.prisma.timetableSwapRequest.update({
-      where: { id },
+      where: { id, tenantId },
       data: { status: 'CANCELLED', decidedAt: new Date() },
       select: swapSelect,
     });

@@ -10,7 +10,9 @@ import { InvitationStatus } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
+import { DbScopes } from '../prisma/db-scope';
 import { PrismaService } from '../prisma/prisma.service';
+import { QuotaService } from '../quotas/quota.service';
 import { UNINVITABLE_ROLE_KEYS } from '../rbac/rbac.constants';
 import { RbacService } from '../rbac/rbac.service';
 import { CreateInvitationDto } from './dto/create-invitation.dto';
@@ -39,6 +41,7 @@ export class InvitationsService {
     private readonly rbacService: RbacService,
     private readonly auditService: AuditService,
     private readonly mailService: MailService,
+    private readonly quotas: QuotaService,
   ) {}
 
   /**
@@ -68,15 +71,16 @@ export class InvitationsService {
       await this.rbacService.resolveRole(tenantId, key);
     }
 
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+    // People may belong to several schools; only a current member of *this*
+    // school can't be invited again.
+    const alreadyMember = await this.prisma.membership.count({
+      where: { tenantId, removedAt: null, user: { email: dto.email } },
     });
-    if (existingUser?.tenantId === tenantId) {
+    if (alreadyMember > 0) {
       throw new ConflictException('This user is already in your school');
     }
-    if (existingUser?.tenantId) {
-      throw new ConflictException('This user already belongs to a school');
-    }
+
+    await this.quotas.assertCanAddMember(tenantId);
 
     const pending = await this.prisma.invitation.findFirst({
       where: {
@@ -147,14 +151,22 @@ export class InvitationsService {
     }
 
     return this.prisma.invitation.update({
-      where: { id },
+      where: { id, tenantId },
       data: { status: InvitationStatus.REVOKED },
       select: inviteSelect,
     });
   }
 
-  /** An authenticated platform user redeems an invite token. */
-  async accept(userId: string, token: string) {
+  /**
+   * A signed-in user redeems an invite token and joins the school (possibly
+   * as their second school). The token is the access check, so the lookup
+   * runs in platform scope: the invitee is not a member of the school yet.
+   */
+  accept(userId: string, token: string) {
+    return DbScopes.asPlatform('invitation accept', () => this.acceptAsPlatform(userId, token));
+  }
+
+  private async acceptAsPlatform(userId: string, token: string) {
     const invitation = await this.prisma.invitation.findUnique({
       where: { tokenHash: sha256(token) },
       include: { tenant: true },
@@ -173,9 +185,6 @@ export class InvitationsService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    if (user.tenantId) {
-      throw new ConflictException('You already belong to a school');
-    }
     if (user.email !== invitation.email) {
       throw new ForbiddenException(
         'This invitation was issued for a different email address',
@@ -189,12 +198,52 @@ export class InvitationsService {
     );
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
-        data: { tenantId: invitation.tenantId },
+      // Claim the invitation first, atomically: of two concurrent accepts
+      // exactly one flips PENDING → ACCEPTED; the other rolls back here.
+      const claimed = await tx.invitation.updateMany({
+        where: {
+          id: invitation.id,
+          status: InvitationStatus.PENDING,
+          expiresAt: { gt: new Date() },
+        },
+        data: { status: InvitationStatus.ACCEPTED, acceptedAt: new Date() },
       });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('Invalid or expired invitation');
+      }
+      const existing = await tx.membership.findUnique({
+        where: { userId_tenantId: { userId, tenantId: invitation.tenantId } },
+      });
+      if (existing && !existing.removedAt) {
+        throw new ConflictException('You are already a member of this school');
+      }
+      // Seat limit, counted inside the transaction (serialised per school).
+      await this.quotas.assertCanAddMember(invitation.tenantId, tx);
+      if (existing) {
+        // A former member coming back: same row, so their history stays theirs.
+        await tx.membership.update({
+          where: { id: existing.id },
+          data: { removedAt: null, isActive: true },
+        });
+      } else {
+        await tx.membership.create({
+          data: { userId, tenantId: invitation.tenantId },
+        });
+      }
+      // The first school someone joins becomes their default.
+      if (!user.tenantId) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { tenantId: invitation.tenantId },
+        });
+      }
+      // Grants apply in this school only.
       await tx.userRole.createMany({
-        data: roles.map((role) => ({ userId, roleId: role.id })),
+        data: roles.map((role) => ({
+          userId,
+          roleId: role.id,
+          tenantId: invitation.tenantId,
+        })),
         skipDuplicates: true,
       });
       // If this invite was issued for a staff profile, bind the new account to
@@ -210,15 +259,12 @@ export class InvitationsService {
           data: { userId },
         });
       }
-      await tx.invitation.update({
-        where: { id: invitation.id },
-        data: { status: InvitationStatus.ACCEPTED, acceptedAt: new Date() },
-      });
+
     });
 
     this.rbacService.invalidate(userId);
     this.logger.log(
-      `Invitation accepted: ${user.email} joined ${invitation.tenant.subdomain}`,
+      `Invitation accepted: user=${user.id} joined ${invitation.tenant.subdomain}`,
     );
 
     void this.auditService.record({

@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { QuotaService } from '../quotas/quota.service';
 import { StorageService } from '../storage/storage.service';
 import { CsvParseError, parseCsv, toCsv } from './csv';
 import { CreateImportJobDto } from './dto/import-job.dto';
@@ -60,6 +61,7 @@ export class ImportJobsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly audit: AuditService,
+    private readonly quotas: QuotaService,
   ) {}
 
   /** The catalog the UI renders: what can be imported and with which columns. */
@@ -189,7 +191,7 @@ export class ImportJobsService {
           ? error.message
           : 'The file could not be read as CSV';
       await this.prisma.importJob.update({
-        where: { id },
+        where: { id, tenantId },
         data: { status: ImportJobStatus.FAILED, error: message },
       });
       throw new BadRequestException(message);
@@ -207,8 +209,15 @@ export class ImportJobsService {
     // Keep the original for audit and re-download. A storage outage must not
     // block the import itself — the rows are already in hand.
     let fileKey: string | null = null;
-    if (this.storage.isConfigured) {
-      const key = `imports/${tenantId}/${id}/${Date.now()}-${file.fileName}`;
+    // Over the school's storage limit (enforce mode) the import still runs;
+    // only the archived copy is skipped.
+    const canArchive =
+      this.storage.isConfigured &&
+      (await this.quotas
+        .assertStorageAvailable(tenantId, file.buffer.length)
+        .then(() => true, () => false));
+    if (canArchive) {
+      const key = `${this.storage.tenantFolder(tenantId, 'imports')}${id}/${Date.now()}-${file.fileName}`;
       try {
         await this.storage.putObject(key, file.buffer, 'text/csv');
         fileKey = key;
@@ -233,7 +242,7 @@ export class ImportJobsService {
         })),
       });
       await tx.importJob.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           status: ImportJobStatus.PARSED,
           fileKey,
@@ -289,7 +298,7 @@ export class ImportJobsService {
     const ctx = this.contextFor(job);
 
     await this.prisma.importJob.update({
-      where: { id },
+      where: { id, tenantId },
       data: { status: ImportJobStatus.VALIDATING, error: null },
     });
 
@@ -353,7 +362,7 @@ export class ImportJobsService {
           ok ? valid++ : invalid++;
 
           await this.prisma.importRow.update({
-            where: { id: row.id },
+            where: { id: row.id, tenantId },
             data: {
               status: ok ? ImportRowStatus.VALID : ImportRowStatus.INVALID,
               normalized: ok
@@ -370,14 +379,14 @@ export class ImportJobsService {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Validation failed';
       await this.prisma.importJob.update({
-        where: { id },
+        where: { id, tenantId },
         data: { status: ImportJobStatus.FAILED, error: message },
       });
       throw new BadRequestException(message);
     }
 
     await this.prisma.importJob.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         status: ImportJobStatus.VALIDATED,
         validRows: valid,
@@ -403,7 +412,7 @@ export class ImportJobsService {
     const ctx = this.contextFor(job);
 
     await this.prisma.importJob.update({
-      where: { id },
+      where: { id, tenantId },
       data: { status: ImportJobStatus.COMMITTING, error: null },
     });
 
@@ -435,7 +444,7 @@ export class ImportJobsService {
             );
             result.skipped ? skipped++ : imported++;
             await this.prisma.importRow.update({
-              where: { id: row.id },
+              where: { id: row.id, tenantId },
               data: {
                 status: result.skipped
                   ? ImportRowStatus.SKIPPED
@@ -451,7 +460,7 @@ export class ImportJobsService {
               `Import job ${id} row ${row.rowNumber} failed: ${message}`,
             );
             await this.prisma.importRow.update({
-              where: { id: row.id },
+              where: { id: row.id, tenantId },
               data: {
                 status: ImportRowStatus.FAILED,
                 errors: [
@@ -465,14 +474,14 @@ export class ImportJobsService {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Import failed';
       await this.prisma.importJob.update({
-        where: { id },
+        where: { id, tenantId },
         data: { status: ImportJobStatus.FAILED, error: message },
       });
       throw new BadRequestException(message);
     }
 
     const finished = await this.prisma.importJob.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         status: ImportJobStatus.COMPLETED,
         importedRows: imported,
@@ -546,7 +555,7 @@ export class ImportJobsService {
       ImportJobStatus.FAILED,
     ]);
     return this.prisma.importJob.update({
-      where: { id: job.id },
+      where: { id: job.id, tenantId },
       data: { status: ImportJobStatus.CANCELLED },
       select: jobSelect,
     });

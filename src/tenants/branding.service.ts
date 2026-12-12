@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { BrandingService as ExportBrandingService } from '../export/branding.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { QuotaService } from '../quotas/quota.service';
 import { StorageService } from '../storage/storage.service';
 
 /**
@@ -32,6 +33,7 @@ export class SchoolBrandingService {
     private readonly storage: StorageService,
     private readonly exportBranding: ExportBrandingService,
     private readonly audit: AuditService,
+    private readonly quotas: QuotaService,
   ) {}
 
   async setLogo(
@@ -59,7 +61,8 @@ export class SchoolBrandingService {
 
     // Timestamped key: overwriting in place would leave every cached/presigned
     // URL pointing at the old image.
-    const key = `branding/${tenantId}/logo-${Date.now()}.${extension}`;
+    await this.quotas.assertStorageAvailable(tenantId, file.buffer.length);
+    const key = `${this.storage.tenantFolder(tenantId, 'branding')}logo-${Date.now()}.${extension}`;
     await this.storage.putObject(key, file.buffer, file.mimeType);
 
     const previous = await this.prisma.tenant.findUnique({
@@ -72,6 +75,7 @@ export class SchoolBrandingService {
       data: { logoKey: key },
     });
     this.exportBranding.invalidate(tenantId);
+    await this.deleteOwnedLogo(tenantId, previous?.logoKey);
 
     void this.audit.record({
       action: 'SCHOOL_LOGO_UPDATED',
@@ -87,11 +91,16 @@ export class SchoolBrandingService {
   }
 
   async removeLogo(tenantId: string, actorId: string) {
+    const previous = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { logoKey: true },
+    });
     await this.prisma.tenant.update({
       where: { id: tenantId },
       data: { logoKey: null },
     });
     this.exportBranding.invalidate(tenantId);
+    await this.deleteOwnedLogo(tenantId, previous?.logoKey);
 
     void this.audit.record({
       action: 'SCHOOL_LOGO_REMOVED',
@@ -103,6 +112,17 @@ export class SchoolBrandingService {
     });
 
     return { logoUrl: null, hasLogo: false };
+  }
+
+  /**
+   * Delete a replaced logo so it stops counting against the school's
+   * storage, but only a key under this school's own folders.
+   */
+  private async deleteOwnedLogo(tenantId: string, key: string | null | undefined) {
+    if (key && this.storage.tenantPrefixes(tenantId).some((prefix) => key.startsWith(prefix))) {
+      await this.storage.deleteObject(key);
+      this.quotas.storageChanged(tenantId);
+    }
   }
 
   /** A short-lived signed URL, matching how every other stored file is read. */

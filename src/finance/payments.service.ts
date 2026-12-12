@@ -185,7 +185,7 @@ export class PaymentsService {
       await this.accounts.recompute(tx, tenantId, dto.studentId);
 
       return tx.payment.findUniqueOrThrow({
-        where: { id: payment.id },
+        where: { id: payment.id, tenantId },
         select: paymentDetailSelect,
       });
     });
@@ -211,7 +211,7 @@ export class PaymentsService {
       }
 
       const updated = await tx.payment.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.status !== undefined ? { status: dto.status } : {}),
           ...(dto.reference !== undefined
@@ -246,7 +246,7 @@ export class PaymentsService {
       await this.applyAllocations(tx, tenantId, id, dto.allocations);
       await this.accounts.recompute(tx, tenantId, payment.studentId);
       return tx.payment.findUniqueOrThrow({
-        where: { id },
+        where: { id, tenantId },
         select: paymentDetailSelect,
       });
     });
@@ -262,7 +262,7 @@ export class PaymentsService {
     await this.prisma.$transaction(async (tx) => {
       await this.clearAllocations(tx, tenantId, id);
       await tx.payment.update({
-        where: { id },
+        where: { id, tenantId },
         data: { deletedAt: new Date(), allocatedAmount: ZERO },
       });
       await this.accounts.recompute(tx, tenantId, payment.studentId);
@@ -310,7 +310,7 @@ export class PaymentsService {
     allocations: AllocationDto[],
   ) {
     const payment = await db.payment.findUniqueOrThrow({
-      where: { id: paymentId },
+      where: { id: paymentId, tenantId },
       select: { amount: true, studentId: true },
     });
 
@@ -364,11 +364,11 @@ export class PaymentsService {
       await db.paymentAllocation.create({
         data: { tenantId, paymentId, invoiceId: invoice.id, amount },
       });
-      await this.refreshInvoice(db, invoice.id);
+      await this.refreshInvoice(db, tenantId, invoice.id);
     }
 
     await db.payment.update({
-      where: { id: paymentId },
+      where: { id: paymentId, tenantId },
       data: { allocatedAmount: total },
     });
   }
@@ -383,10 +383,10 @@ export class PaymentsService {
 
     await db.paymentAllocation.deleteMany({ where: { paymentId, tenantId } });
     for (const invoiceId of new Set(existing.map((a) => a.invoiceId))) {
-      await this.refreshInvoice(db, invoiceId);
+      await this.refreshInvoice(db, tenantId, invoiceId);
     }
     await db.payment.update({
-      where: { id: paymentId },
+      where: { id: paymentId, tenantId },
       data: { allocatedAmount: ZERO },
     });
   }
@@ -396,9 +396,13 @@ export class PaymentsService {
    * Allocations from dead payments are ignored, which is what makes a bounced
    * cheque put the invoice back into arrears.
    */
-  private async refreshInvoice(db: Db, invoiceId: string) {
+  private async refreshInvoice(
+    db: Db,
+    tenantId: string,
+    invoiceId: string,
+  ) {
     const invoice = await db.invoice.findUniqueOrThrow({
-      where: { id: invoiceId },
+      where: { id: invoiceId, tenantId },
       select: { id: true, total: true, status: true },
     });
 
@@ -426,7 +430,7 @@ export class PaymentsService {
     }
 
     await db.invoice.update({
-      where: { id: invoiceId },
+      where: { id: invoiceId, tenantId },
       data: { amountPaid, balance, status },
     });
   }

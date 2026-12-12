@@ -44,7 +44,7 @@ export class GradesService {
   async update(tenantId: string, id: string, dto: UpdateGradeDto) {
     await this.getOwned(tenantId, id);
     return this.prisma.grade.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.order !== undefined ? { order: dto.order } : {}),
@@ -64,7 +64,7 @@ export class GradesService {
       );
     }
     await this.prisma.grade.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

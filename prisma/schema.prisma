@@ -103,11 +103,88 @@ model Tenant {
   studentAccounts       StudentAccount[]
   // Data migration (Phase 7)
   importJobs            ImportJob[]
+  // Public landing page at <subdomain>.<root domain>
+  site                  SchoolSite?
+  // Who belongs to the school, their per-school roles, and live sessions
+  memberships           Membership[]
+  userRoles             UserRole[]
+  refreshTokens         RefreshToken[]
+  usage                 TenantUsageDaily[]
 
   @@index([subdomain])
   @@index([status])
   @@index([tier])
   @@map("tenants")
+}
+
+// Per-school, per-day request counter behind Tenant.maxApiCallsPerDay.
+// Each API instance counts in memory and adds its delta here every few
+// seconds, so the total is shared across instances and survives restarts.
+model TenantUsageDaily {
+  tenantId  String   @db.Uuid
+  day       DateTime @db.Date
+  apiCalls  Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, day])
+  @@map("tenant_usage_daily")
+}
+
+// ============================================
+// SCHOOL SITES (each school's public landing page)
+// ============================================
+// One row per school, served at https://<tenant.subdomain>.<root domain>.
+// Everything here is written by the school's own admins and is meant to be
+// public, so the public API can return it, but only these fields: nothing from
+// Tenant beyond name/subdomain/logo, and nothing operational (no counts, no
+// people). The page stays offline until `published` is true AND the tenant is
+// ACTIVE or TRIAL. Suspending a school takes its site down with it.
+//
+// Which sections render is configuration (`sections`), not per-school code.
+model SchoolSite {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @unique @db.Uuid
+
+  published   Boolean   @default(false)
+  publishedAt DateTime?
+
+  tagline     String? @db.VarChar(160)
+  motto       String? @db.VarChar(160)
+  about       String? @db.Text
+  foundedYear Int?
+
+  // Hex colours (#rrggbb). The frontend derives contrast-safe tokens from them.
+  brandPrimary   String? @db.VarChar(7)
+  brandSecondary String? @db.VarChar(7)
+
+  // Storage key of the hero/banner image, always under the tenant's own prefix.
+  heroKey String? @db.VarChar(500)
+
+  // Up to 3 "why choose us" cards: [{ title, text }]
+  highlights Json @default("[]")
+
+  admissionsOpen Boolean @default(false)
+  admissionsNote String? @db.VarChar(300)
+
+  publicEmail String? @db.VarChar(255)
+  phone       String? @db.VarChar(40)
+  address     String? @db.VarChar(255)
+  website     String? @db.VarChar(255)
+  // { facebook, instagram, x, youtube, linkedin, tiktok }: https URLs only
+  socials     Json    @default("{}")
+
+  // Per-school section toggles: { about, highlights, programmes, campuses, admissions, contact }
+  sections Json @default("{}")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([published])
+  @@map("school_sites")
 }
 
 // ============================================
@@ -202,7 +279,10 @@ enum TenantStatus {
 // ============================================
 model User {
   id       String  @id @default(uuid()) @db.Uuid
-  // null = platform-level user (registered, not yet in a school)
+  // The user's *default* school: where a sign-in lands. Which schools the
+  // user may act in is decided by Membership, and the school a session acts
+  // in travels in its tokens (server-verified on every request).
+  // null = platform-level user (registered, not yet in a school).
   tenantId String? @db.Uuid
 
   // Credentials — email is globally unique: login is platform-level (email + password)
@@ -225,6 +305,9 @@ model User {
   lastLoginIp         String?   @db.Inet
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
+  // Every access token carries this as `ver`; bumping it (password reset,
+  // "sign out everywhere") kills all outstanding access tokens at once.
+  tokenVersion        Int       @default(0)
 
   // Metadata
   createdAt DateTime  @default(now())
@@ -232,24 +315,53 @@ model User {
   deletedAt DateTime?
 
   // Relations
-  tenant                  Tenant?                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  // SetNull, not Cascade: a user may belong to other schools, so deleting
+  // one school must never delete the person.
+  tenant                  Tenant?                  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  memberships             Membership[]
   projects                Project[]
   userRoles               UserRole[]
   schoolRequests          SchoolRequest[]
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   loginTwoFactorCodes     LoginTwoFactorCode[]
-  // Optional SIS links — a user account that is a student or a guardian.
-  student                 Student?
-  guardian                Guardian?
-  // Optional staff profile — a user account that is an employee (Phase 4).
-  staff                   Staff?
+  refreshTokens           RefreshToken[]
+  // Optional SIS links — a user account that is a student or a guardian,
+  // at most one profile per school (a parent may have children in two schools).
+  students                Student[]
+  guardians               Guardian[]
+  // Optional staff profile — at most one per school (Phase 4).
+  staffProfiles           Staff[]
   // Bulk imports this user kicked off (Phase 7).
   importJobs              ImportJob[]
 
   @@index([tenantId])
   @@index([tenantId, isActive])
   @@map("users")
+}
+
+// A user's place in a school. One person can belong to several schools (a
+// teacher at two campuses run as separate schools, a parent with children in
+// two schools); roles are granted per school through UserRole.tenantId.
+// isActive is the school's own switch: a school deactivates its member here,
+// never the person's platform account (User.isActive). Removing a member sets
+// removedAt instead of deleting the row, so the school keeps seeing who
+// created its past records (and row-level security keeps allowing it).
+model Membership {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tenantId  String    @db.Uuid
+  isActive  Boolean   @default(true)
+  removedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tenantId])
+  @@index([tenantId])
+  @@map("memberships")
 }
 
 // Short-lived 6-digit login code (email second factor). Only the SHA-256
@@ -266,8 +378,38 @@ model LoginTwoFactorCode {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId])
+  @@index([userId, createdAt])
   @@map("login_two_factor_codes")
+}
+
+// Server-side record of every refresh token issued (RFC 9700 rotation).
+// The token itself is a signed JWT whose `jti` is this row's id and whose
+// `fam` is familyId: one family = one sign-in on one device. Each refresh
+// consumes its row and issues a sibling; presenting a consumed token again
+// (outside a short grace window for parallel tabs) is treated as theft and
+// revokes the whole family. Logout revokes the family; password reset and
+// "sign out everywhere" revoke every family of the user.
+model RefreshToken {
+  id              String    @id @db.Uuid
+  userId          String    @db.Uuid
+  // The school this sign-in acts in (re-checked against Membership on every
+  // refresh); null for platform users and platform administrators.
+  tenantId        String?   @db.Uuid
+  familyId        String    @db.Uuid
+  expiresAt       DateTime
+  // Absolute cap for the whole family: rotation can't extend a sign-in forever.
+  familyExpiresAt DateTime
+  usedAt          DateTime?
+  revokedAt       DateTime?
+  revokedReason   String?   @db.VarChar(40)
+  createdAt       DateTime  @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
 }
 
 // Single-use email verification link. Only the SHA-256 hash of the token is
@@ -486,8 +628,14 @@ model RolePermission {
 }
 
 model UserRole {
-  userId String @db.Uuid
-  roleId String @db.Uuid
+  id       String  @id @default(uuid()) @db.Uuid
+  userId   String  @db.Uuid
+  roleId   String  @db.Uuid
+  // The school this grant applies in. A system role (Role.tenantId = null)
+  // like TEACHER is granted per school; null only for platform roles
+  // (SUPER_ADMIN). A partial unique index on (userId, roleId) WHERE
+  // tenantId IS NULL is added in the migration SQL.
+  tenantId String? @db.Uuid
 
   // Optional scope anchors (FKs added when Class/Department tables exist)
   classId      String? @db.Uuid
@@ -495,12 +643,14 @@ model UserRole {
 
   assignedAt DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role    @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@id([userId, roleId])
+  @@unique([userId, roleId, tenantId])
   @@index([userId])
   @@index([roleId])
+  @@index([tenantId])
   @@map("user_roles")
 }
 
@@ -821,7 +971,8 @@ model Student {
 
   @@unique([tenantId, admissionNumber])
   @@unique([tenantId, externalId])
-  @@unique([userId])
+  // One profile per person per school (the same person may be in two schools).
+  @@unique([tenantId, userId])
   @@index([tenantId])
   @@index([campusId])
   @@map("students")
@@ -850,7 +1001,8 @@ model Guardian {
   user     User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
   students StudentGuardian[]
 
-  @@unique([userId])
+  // One profile per person per school (the same person may be in two schools).
+  @@unique([tenantId, userId])
   @@unique([tenantId, externalId])
   @@index([tenantId])
   @@map("guardians")
@@ -1072,7 +1224,8 @@ model Staff {
 
   @@unique([tenantId, staffNumber])
   @@unique([tenantId, externalId])
-  @@unique([userId])
+  // One profile per person per school (the same person may be in two schools).
+  @@unique([tenantId, userId])
   @@index([tenantId])
   @@index([campusId])
   @@index([departmentId])

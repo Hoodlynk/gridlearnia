@@ -66,7 +66,7 @@ export class DepartmentsService {
     }
     try {
       const dept = await this.prisma.department.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.name !== undefined ? { name: dto.name } : {}),
           ...(dto.code !== undefined ? { code: dto.code } : {}),
@@ -92,7 +92,7 @@ export class DepartmentsService {
     }
     // Subject links cascade; soft-delete the department itself.
     await this.prisma.department.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

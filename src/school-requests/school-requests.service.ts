@@ -15,7 +15,9 @@ import {
 import { randomUUID } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { schoolNameKey } from '../common/utils/school-name-key';
+import { isReservedSubdomain } from '../common/utils/subdomain';
 import { MailService } from '../mail/mail.service';
+import { DbScopes } from '../prisma/db-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { TENANT_ROOT_ROLE } from '../rbac/rbac.constants';
 import { RbacService } from '../rbac/rbac.service';
@@ -599,8 +601,11 @@ export class SchoolRequestsService {
         where: { id: request.userId },
         data: { tenantId: newTenant.id },
       });
+      await tx.membership.create({
+        data: { userId: request.userId, tenantId: newTenant.id },
+      });
       await tx.userRole.create({
-        data: { userId: request.userId, roleId: rootRole.id },
+        data: { userId: request.userId, roleId: rootRole.id, tenantId: newTenant.id },
       });
       await tx.schoolRequest.update({
         where: { id: request.id },
@@ -754,16 +759,20 @@ export class SchoolRequestsService {
     subdomain: string,
     excludeRequestId?: string,
   ): Promise<boolean> {
-    const [tenant, pendingRequest] = await Promise.all([
-      this.prisma.tenant.findUnique({ where: { subdomain } }),
+    if (isReservedSubdomain(subdomain)) return false;
+    // Uniqueness is platform-wide: look across every school and request,
+    // returning only a yes/no to the (not yet school-member) caller.
+    const [tenant, pendingRequest] = await DbScopes.asPlatform('subdomain availability', () => Promise.all([
+      this.prisma.tenant.findUnique({ where: { subdomain }, select: { id: true } }),
       this.prisma.schoolRequest.findFirst({
         where: {
           subdomain,
           status: SchoolRequestStatus.PENDING,
           ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}),
         },
+        select: { id: true },
       }),
-    ]);
+    ]));
     return !tenant && !pendingRequest;
   }
 
@@ -771,6 +780,11 @@ export class SchoolRequestsService {
     subdomain: string,
     excludeRequestId?: string,
   ): Promise<void> {
+    if (isReservedSubdomain(subdomain)) {
+      throw new ConflictException(
+        `"${subdomain}" is reserved by GridLearnia — please choose another subdomain`,
+      );
+    }
     if (!(await this.isSubdomainAvailable(subdomain, excludeRequestId))) {
       throw new ConflictException('Subdomain is already taken or requested');
     }
@@ -780,16 +794,17 @@ export class SchoolRequestsService {
     nameKey: string,
     excludeRequestId?: string,
   ): Promise<boolean> {
-    const [tenant, pendingRequest] = await Promise.all([
-      this.prisma.tenant.findUnique({ where: { nameKey } }),
+    const [tenant, pendingRequest] = await DbScopes.asPlatform('school name availability', () => Promise.all([
+      this.prisma.tenant.findUnique({ where: { nameKey }, select: { id: true } }),
       this.prisma.schoolRequest.findFirst({
         where: {
           nameKey,
           status: SchoolRequestStatus.PENDING,
           ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}),
         },
+        select: { id: true },
       }),
-    ]);
+    ]));
     return !tenant && !pendingRequest;
   }
 

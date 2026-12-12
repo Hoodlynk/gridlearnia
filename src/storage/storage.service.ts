@@ -1,5 +1,8 @@
 import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -146,6 +149,92 @@ export class StorageService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Best-effort delete of an object the caller has already proven it owns
+   * (callers pass only keys under their own tenant prefix). Failures are
+   * logged, not thrown: a leftover file must not fail the user's action.
+   */
+  async deleteObject(key: string): Promise<void> {
+    if (!this.client) return;
+    try {
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+    } catch (error) {
+      this.logger.warn(`Could not delete ${key}: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Every folder a school's files can live under. New uploads go under
+   * `<root>/tenants/<id>/`; the other two are where branding and import files
+   * were written before, kept so usage and deletion still cover them.
+   */
+  tenantPrefixes(tenantId: string): string[] {
+    return [
+      `${this.rootPrefix}/tenants/${tenantId}/`,
+      `branding/${tenantId}/`,
+      `imports/${tenantId}/`,
+    ];
+  }
+
+  /** Folder for a school's files of one kind, e.g. tenantFolder(id, 'branding'). */
+  tenantFolder(tenantId: string, kind: string): string {
+    return `${this.rootPrefix}/tenants/${tenantId}/${kind}/`;
+  }
+
+  /** Total bytes stored under the given prefixes (0 when storage is off). */
+  async usageBytes(prefixes: string[]): Promise<number> {
+    if (!this.client) return 0;
+    let total = 0;
+    for (const prefix of prefixes) {
+      await this.eachObject(prefix, (_key, size) => {
+        total += size;
+      });
+    }
+    return total;
+  }
+
+  /**
+   * Delete everything under a prefix (offboarding). Refuses prefixes that
+   * are not a tenant folder, so a bug can never empty the shared bucket.
+   * Returns the number of objects deleted.
+   */
+  async deletePrefix(prefix: string): Promise<number> {
+    const client = this.requireClient();
+    if (!/\/[0-9a-f-]{36}\/$/.test(prefix)) {
+      throw new Error(`Refusing to delete non-tenant prefix "${prefix}"`);
+    }
+    const keys: string[] = [];
+    await this.eachObject(prefix, (key) => {
+      keys.push(key);
+    });
+    for (let i = 0; i < keys.length; i += 1000) {
+      await client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket,
+          Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+        }),
+      );
+    }
+    return keys.length;
+  }
+
+  private async eachObject(
+    prefix: string,
+    visit: (key: string, sizeBytes: number) => void,
+  ): Promise<void> {
+    const client = this.requireClient();
+    let token: string | undefined;
+    do {
+      const page = await client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token }),
+      );
+      for (const object of page.Contents ?? []) {
+        if (object.Key) visit(object.Key, object.Size ?? 0);
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
   }
 
   private requireClient(): S3Client {

@@ -43,7 +43,7 @@ export class StudentAccountsService {
         },
         _sum: { amount: true },
       }),
-      db.studentAccount.findUnique({ where: { studentId } }),
+      db.studentAccount.findUnique({ where: { studentId, tenantId } }),
     ]);
 
     const openingBalance = existing?.openingBalance ?? ZERO;
@@ -52,7 +52,7 @@ export class StudentAccountsService {
     const balance = money(openingBalance.plus(totalInvoiced).minus(totalPaid));
 
     return db.studentAccount.upsert({
-      where: { studentId },
+      where: { studentId, tenantId },
       create: {
         tenantId,
         studentId,
@@ -77,7 +77,7 @@ export class StudentAccountsService {
     openingBalance: Prisma.Decimal,
   ) {
     await db.studentAccount.upsert({
-      where: { studentId },
+      where: { studentId, tenantId },
       create: { tenantId, studentId, openingBalance, balance: openingBalance },
       update: { openingBalance },
     });
@@ -99,7 +99,7 @@ export class StudentAccountsService {
     // A student with no finance activity yet has no row — report zeros rather
     // than 404, so the UI can render an account page for anyone.
     const account = await this.prisma.studentAccount.findUnique({
-      where: { studentId },
+      where: { studentId, tenantId },
     });
 
     return {

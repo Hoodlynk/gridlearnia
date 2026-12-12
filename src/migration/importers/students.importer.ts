@@ -143,7 +143,7 @@ export const studentsImporter: EntityImporter = {
         return { targetId: matchedId, skipped: true };
       }
       const updated = await db.student.update({
-        where: { id: matchedId },
+        where: { id: matchedId, tenantId: ctx.tenantId },
         data: {
           ...(n as Record<string, unknown>),
           sourceSystem: ctx.sourceSystem ?? null,

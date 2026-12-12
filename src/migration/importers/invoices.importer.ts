@@ -182,7 +182,7 @@ export const invoicesImporter: EntityImporter = {
       },
     });
 
-    await recomputeInvoiceTotals(db, invoice.id);
+    await recomputeInvoiceTotals(db, ctx.tenantId, invoice.id);
     await recomputeAccount(db, ctx.tenantId, studentId);
 
     return { targetId: invoice.id };
@@ -190,14 +190,18 @@ export const invoicesImporter: EntityImporter = {
 };
 
 /** Re-derive an invoice's money from its lines and live allocations. */
-export const recomputeInvoiceTotals = async (db: Db, invoiceId: string) => {
+export const recomputeInvoiceTotals = async (
+  db: Db,
+  tenantId: string,
+  invoiceId: string,
+) => {
   const [lines, invoice, paid] = await Promise.all([
     db.invoiceLine.findMany({
       where: { invoiceId },
       select: { quantity: true, unitAmount: true, discount: true },
     }),
     db.invoice.findUniqueOrThrow({
-      where: { id: invoiceId },
+      where: { id: invoiceId, tenantId },
       select: { status: true },
     }),
     db.paymentAllocation.aggregate({
@@ -225,7 +229,7 @@ export const recomputeInvoiceTotals = async (db: Db, invoiceId: string) => {
   }
 
   await db.invoice.update({
-    where: { id: invoiceId },
+    where: { id: invoiceId, tenantId },
     data: { subtotal, discountTotal, total, amountPaid, balance, status },
   });
 };
@@ -255,7 +259,7 @@ export const recomputeAccount = async (
       },
       _sum: { amount: true },
     }),
-    db.studentAccount.findUnique({ where: { studentId } }),
+    db.studentAccount.findUnique({ where: { studentId, tenantId } }),
   ]);
 
   const openingBalance = existing?.openingBalance ?? ZERO;
@@ -264,7 +268,7 @@ export const recomputeAccount = async (
   const balance = money(openingBalance.plus(totalInvoiced).minus(totalPaid));
 
   await db.studentAccount.upsert({
-    where: { studentId },
+    where: { studentId, tenantId },
     create: {
       tenantId,
       studentId,

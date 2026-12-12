@@ -57,7 +57,7 @@ export class SectionsService {
     await this.assertGradingScheme(tenantId, dto.gradingSchemeId);
 
     return this.prisma.section.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.order !== undefined ? { order: dto.order } : {}),
@@ -83,7 +83,7 @@ export class SectionsService {
       );
     }
     await this.prisma.section.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

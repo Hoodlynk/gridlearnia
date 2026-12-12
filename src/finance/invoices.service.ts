@@ -206,7 +206,7 @@ export class InvoicesService {
       }
 
       const invoice = await tx.invoice.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.dueDate !== undefined
             ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }
@@ -252,7 +252,7 @@ export class InvoicesService {
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.invoice.update({
-        where: { id },
+        where: { id, tenantId },
         data: { status, ...(status === InvoiceStatus.VOID ? { balance: ZERO } : {}) },
         select: invoiceDetailSelect,
       });
@@ -273,7 +273,7 @@ export class InvoicesService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.invoice.update({
-        where: { id },
+        where: { id, tenantId },
         data: { deletedAt: new Date(), status: InvoiceStatus.VOID, balance: ZERO },
       });
       await this.accounts.recompute(tx, tenantId, invoice.studentId);

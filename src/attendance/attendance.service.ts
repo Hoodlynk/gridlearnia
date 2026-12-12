@@ -76,6 +76,7 @@ export class AttendanceService {
         this.prisma.attendanceRecord.upsert({
           where: {
             enrollmentId_date: { enrollmentId: r.enrollmentId, date },
+            tenantId,
           },
           create: {
             tenantId,

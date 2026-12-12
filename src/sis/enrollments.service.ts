@@ -135,7 +135,7 @@ export class EnrollmentsService {
     }
 
     return this.prisma.enrollment.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.classId !== undefined ? { classId: dto.classId } : {}),
         ...(campusId !== undefined ? { campusId } : {}),
@@ -151,7 +151,7 @@ export class EnrollmentsService {
 
   async remove(tenantId: string, id: string) {
     await this.getOwned(tenantId, id);
-    await this.prisma.enrollment.delete({ where: { id } });
+    await this.prisma.enrollment.delete({ where: { id, tenantId } });
     return { id };
   }
 

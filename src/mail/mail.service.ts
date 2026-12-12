@@ -110,6 +110,28 @@ export class MailService implements OnModuleInit {
     await this.send({ to, subject, text, html });
   }
 
+  /**
+   * Security notice: someone hit the account-lock threshold. Tells the owner
+   * (who may be the one locked out) why, and how to get back in safely.
+   */
+  async sendAccountLockedEmail(to: string, minutes: number): Promise<void> {
+    const resetUrl = `${this.appUrl}/forgot-password`;
+    const subject = 'Your GridLearnia account was temporarily locked';
+    const text =
+      `There were too many unsuccessful sign-in attempts on your GridLearnia account, ` +
+      `so sign-in is paused for ${minutes} minutes.\n\n` +
+      `If this was you, wait and try again, or reset your password: ${resetUrl}\n\n` +
+      `If it wasn't you, someone may know or be guessing your password. ` +
+      `Reset it now; resetting also signs out every device.`;
+    const html =
+      `<p>There were too many unsuccessful sign-in attempts on your GridLearnia account, ` +
+      `so sign-in is paused for <strong>${minutes} minutes</strong>.</p>` +
+      `<p>If this was you, wait and try again, or <a href="${resetUrl}">reset your password</a>.</p>` +
+      `<p>If it wasn't you, someone may know or be guessing your password. ` +
+      `Reset it now; resetting also signs out every device.</p>`;
+    await this.send({ to, subject, text, html });
+  }
+
   passwordResetLink(token: string): string {
     return `${this.appUrl}/reset-password?token=${token}`;
   }
@@ -209,9 +231,18 @@ export class MailService implements OnModuleInit {
 
     if (candidates.length === 0) {
       // Dev fallback: surface the content so the flow can be exercised.
-      this.logger.log(
-        `[mail:not-sent] to=${message.to} subject="${message.subject}"\n${message.text}`,
-      );
+      // Never in production: bodies carry reset links, sign-in codes and
+      // invitation tokens, and logs are read by far more people (and
+      // services) than the recipient's mailbox.
+      if (process.env.NODE_ENV === 'production') {
+        this.logger.error(
+          `[mail:not-sent] to=${message.to} subject="${message.subject}" (no email provider configured; body withheld)`,
+        );
+      } else {
+        this.logger.log(
+          `[mail:not-sent] to=${message.to} subject="${message.subject}"\n${message.text}`,
+        );
+      }
       return;
     }
 

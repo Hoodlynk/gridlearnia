@@ -30,12 +30,13 @@ export class PermissionsGuard implements CanActivate {
       return true;
     }
 
-    const { user } = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const { user, tenant } = context.switchToHttp().getRequest<AuthenticatedRequest>();
     if (!user) {
       throw new ForbiddenException('Insufficient permissions');
     }
 
-    const access = await this.rbacService.getAccess(user.id);
+    // Permissions in the school this request acts in (plus platform grants).
+    const access = await this.rbacService.getAccess(user.id, tenant?.id ?? null);
     const missing = required.filter((p) => !this.rbacService.can(access, p));
     if (missing.length > 0) {
       throw new ForbiddenException(

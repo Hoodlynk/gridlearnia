@@ -89,7 +89,7 @@ export class GradingSchemesService {
   async update(tenantId: string, id: string, dto: UpdateGradingSchemeDto) {
     await this.getOwned(tenantId, id);
     return this.prisma.gradingScheme.update({
-      where: { id },
+      where: { id, tenantId },
       data: { ...(dto.name !== undefined ? { name: dto.name } : {}) },
       select: schemeSelect,
     });
@@ -105,7 +105,7 @@ export class GradingSchemesService {
         data: bands.map((b) => ({ ...b, schemeId: id })),
       });
       return tx.gradingScheme.findUniqueOrThrow({
-        where: { id },
+        where: { id, tenantId },
         select: schemeSelect,
       });
     });
@@ -121,7 +121,7 @@ export class GradingSchemesService {
         'This grading scheme is assigned to a section — reassign those sections first',
       );
     }
-    await this.prisma.gradingScheme.delete({ where: { id } });
+    await this.prisma.gradingScheme.delete({ where: { id, tenantId } });
     return { id };
   }
 

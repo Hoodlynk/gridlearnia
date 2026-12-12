@@ -127,7 +127,7 @@ export const enrollmentsImporter: EntityImporter = {
         return { targetId: matchedId, skipped: true };
       }
       const updated = await db.enrollment.update({
-        where: { id: matchedId },
+        where: { id: matchedId, tenantId: ctx.tenantId },
         data,
         select: { id: true },
       });

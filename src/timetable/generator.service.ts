@@ -7,6 +7,7 @@ import {
 import { join } from 'path';
 import { Worker } from 'worker_threads';
 import { PrismaService } from '../prisma/prisma.service';
+import { runTenantJob } from '../prisma/tenant-job';
 import { CapacityService } from './capacity.service';
 import { Lesson, Problem, RoomTypeKey, Solution, solve } from './engine';
 
@@ -70,8 +71,11 @@ export class GeneratorService {
       select: { id: true, status: true, progress: true, createdAt: true },
     });
 
-    // Fire-and-forget: the HTTP response returns now, solving continues.
-    void this.execute(tenantId, timetableId, run.id, seed ?? Date.now());
+    // Fire-and-forget: the HTTP response returns now, solving continues, as
+    // a job pinned to this school (see runTenantJob).
+    void runTenantJob(this.prisma, tenantId, `timetable run ${run.id}`, () =>
+      this.execute(tenantId, timetableId, run.id, seed ?? Date.now()),
+    );
 
     return run;
   }
@@ -119,20 +123,20 @@ export class GeneratorService {
   ): Promise<void> {
     try {
       await this.prisma.timetableRun.update({
-        where: { id: runId },
+        where: { id: runId, tenantId },
         data: { status: 'RUNNING', progress: 5, startedAt: new Date() },
       });
 
       const problem = await this.buildProblem(tenantId, timetableId, seed);
       await this.prisma.timetableRun.update({
-        where: { id: runId },
+        where: { id: runId, tenantId },
         data: { progress: 20, message: `Placing ${problem.lessons.length} lessons` },
       });
 
       const solution = await this.runSolve(problem);
 
       await this.prisma.timetableRun.update({
-        where: { id: runId },
+        where: { id: runId, tenantId },
         data: { progress: 70, message: 'Saving timetable' },
       });
 
@@ -173,11 +177,11 @@ export class GeneratorService {
           seed,
         };
         await tx.timetable.update({
-          where: { id: timetableId },
+          where: { id: timetableId, tenantId },
           data: { metrics },
         });
         await tx.timetableRun.update({
-          where: { id: runId },
+          where: { id: runId, tenantId },
           data: {
             status: 'SUCCEEDED',
             progress: 100,
@@ -200,7 +204,7 @@ export class GeneratorService {
       this.logger.error(`Timetable ${timetableId} generation failed: ${message}`);
       await this.prisma.timetableRun
         .update({
-          where: { id: runId },
+          where: { id: runId, tenantId },
           data: {
             status: 'FAILED',
             finishedAt: new Date(),

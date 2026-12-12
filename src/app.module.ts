@@ -22,7 +22,11 @@ import configuration from './config/configuration';
 import { HealthModule } from './health/health.module';
 import { InvitationsModule } from './invitations/invitations.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { PublicSitesModule } from './public-sites/public-sites.module';
 import { IpRateLimitGuard } from './rate-limit/guards/ip-rate-limit.guard';
+import { UserRateLimitGuard } from './rate-limit/guards/user-rate-limit.guard';
+import { QuotaModule } from './quotas/quota.module';
+import { TenantQuotaGuard } from './quotas/tenant-quota.guard';
 import { RateLimitModule } from './rate-limit/rate-limit.module';
 import { PermissionsGuard } from './rbac/guards/permissions.guard';
 import { SuperAdminGuard } from './rbac/guards/super-admin.guard';
@@ -37,6 +41,8 @@ import { UsersModule } from './users/users.module';
     ConfigModule.forRoot({
       isGlobal: true,
       load: [configuration],
+      // Tests set their own environment; a developer's .env must not leak in.
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
     }),
     PrismaModule,
     StorageModule,
@@ -45,11 +51,13 @@ import { UsersModule } from './users/users.module';
     FinanceModule,
     MigrationModule,
     RateLimitModule,
+    QuotaModule,
     AuditModule,
     RbacModule,
     AuthModule,
     UsersModule,
     TenantsModule,
+    PublicSitesModule,
     SchoolRequestsModule,
     InvitationsModule,
     AcademicsModule,
@@ -62,11 +70,14 @@ import { UsersModule } from './users/users.module';
   ],
   providers: [
     // Order matters: IP rate limit (pre-auth, cheap rejection) →
-    // authentication → tenant context/quota → authorization
+    // authentication → per-user/per-school rate limit → school context →
+    // school's daily quota → authorization
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: UserRateLimitGuard },
     { provide: APP_GUARD, useClass: EmailVerifiedGuard },
     { provide: APP_GUARD, useClass: TenantGuard },
+    { provide: APP_GUARD, useClass: TenantQuotaGuard },
     { provide: APP_GUARD, useClass: SuperAdminGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

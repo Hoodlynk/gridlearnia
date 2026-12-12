@@ -114,6 +114,7 @@ export const resultsImporter: EntityImporter = {
               assessmentId: existingAssessment.id,
               enrollmentId: enrollment.id,
             },
+            tenantId: ctx.tenantId,
           },
           select: { id: true },
         })
@@ -187,6 +188,7 @@ export const resultsImporter: EntityImporter = {
           assessmentId,
           enrollmentId: n.enrollmentId as string,
         },
+        tenantId: ctx.tenantId,
       },
       create: {
         tenantId: ctx.tenantId,

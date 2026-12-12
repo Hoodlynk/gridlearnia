@@ -8,6 +8,7 @@ import { Prisma, Tenant } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { schoolNameKey } from '../common/utils/school-name-key';
 import { PrismaService } from '../prisma/prisma.service';
+import { QuotaService } from '../quotas/quota.service';
 import { PlatformUpdateTenantDto } from './dto/platform-update-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 
@@ -20,7 +21,7 @@ const platformTenantSelect = {
   maxUsers: true,
   createdAt: true,
   _count: {
-    select: { users: { where: { deletedAt: null } } },
+    select: { memberships: { where: { removedAt: null } } },
   },
 } satisfies Prisma.TenantSelect;
 
@@ -29,7 +30,7 @@ type PlatformTenantRow = Prisma.TenantGetPayload<{
 }>;
 
 function toPlatformTenant({ _count, ...tenant }: PlatformTenantRow) {
-  return { ...tenant, usersCount: _count.users };
+  return { ...tenant, usersCount: _count.memberships };
 }
 
 @Injectable()
@@ -37,16 +38,18 @@ export class TenantsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly quotas: QuotaService,
   ) {}
 
   async getOverview(tenant: Tenant) {
-    const [userCount, projectCount] = await Promise.all([
-      this.prisma.user.count({
-        where: { tenantId: tenant.id, deletedAt: null },
+    const [userCount, projectCount, quota] = await Promise.all([
+      this.prisma.membership.count({
+        where: { tenantId: tenant.id, removedAt: null },
       }),
       this.prisma.project.count({
         where: { tenantId: tenant.id, deletedAt: null },
       }),
+      this.quotas.usage(tenant.id),
     ]);
 
     return {
@@ -64,7 +67,12 @@ export class TenantsService {
       usage: {
         users: userCount,
         projects: projectCount,
+        storageBytes: quota.storage.usedBytes,
+        apiCallsToday: quota.apiCalls.today,
+        pendingInvitations: quota.users.pendingInvitations,
       },
+      // monitor: limits are reported but not enforced yet; enforce: they are.
+      quotaMode: quota.mode,
       createdAt: tenant.createdAt,
     };
   }

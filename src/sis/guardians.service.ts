@@ -62,7 +62,7 @@ export class GuardiansService {
   async update(tenantId: string, id: string, dto: UpdateGuardianDto) {
     await this.getOwned(tenantId, id);
     return this.prisma.guardian.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
         ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
@@ -88,7 +88,7 @@ export class GuardiansService {
       );
     }
     await this.prisma.guardian.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

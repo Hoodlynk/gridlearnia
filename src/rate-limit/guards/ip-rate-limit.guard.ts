@@ -22,6 +22,7 @@ import { TokenBucketStore } from '../token-bucket.store';
 @Injectable()
 export class IpRateLimitGuard implements CanActivate {
   private readonly defaultPolicy: RateLimitPolicy;
+  private readonly bearerPolicy: RateLimitPolicy;
 
   constructor(
     private readonly reflector: Reflector,
@@ -33,6 +34,11 @@ export class IpRateLimitGuard implements CanActivate {
     this.defaultPolicy = {
       capacity,
       refillPerSecond: capacity / (windowMs / 1000),
+    };
+    const bearerCapacity = configService.getOrThrow<number>('throttle.authenticatedIpLimit');
+    this.bearerPolicy = {
+      capacity: bearerCapacity,
+      refillPerSecond: bearerCapacity / (windowMs / 1000),
     };
   }
 
@@ -48,10 +54,16 @@ export class IpRateLimitGuard implements CanActivate {
 
     // Route override consumes its own bucket keyed per route,
     // so e.g. hammering /auth/login can't starve normal browsing.
-    const policy = override ?? this.defaultPolicy;
+    // Requests carrying a bearer token get a loose per-IP ceiling here; their
+    // real limit is per user and per school (UserRateLimitGuard), so pupils
+    // and staff sharing a school's NAT address don't share one bucket.
+    const hasBearer = /^Bearer\s+\S+/.test(request.headers.authorization ?? '');
+    const policy = override ?? (hasBearer ? this.bearerPolicy : this.defaultPolicy);
     const routeKey = override
       ? `${context.getClass().name}.${context.getHandler().name}`
-      : 'global';
+      : hasBearer
+        ? 'bearer'
+        : 'global';
 
     const decision = await this.store.consume(
       `ip:${ip}:${routeKey}`,

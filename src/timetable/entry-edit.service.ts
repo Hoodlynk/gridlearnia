@@ -90,7 +90,7 @@ export class EntryEditService {
 
     try {
       await this.prisma.timetableEntry.update({
-        where: { id: entry.id },
+        where: { id: entry.id, tenantId },
         data: { day, periodId, roomId: target.roomId },
       });
     } catch (e) {
@@ -134,11 +134,11 @@ export class EntryEditService {
     // Two-step through a scratch slot so the unique indexes never trip mid-swap.
     await this.prisma.$transaction(async (tx) => {
       await tx.timetableEntry.update({
-        where: { id: entry.id },
+        where: { id: entry.id, tenantId },
         data: { day: -1, periodId: entry.periodId },
       });
       await tx.timetableEntry.update({
-        where: { id: target.id },
+        where: { id: target.id, tenantId },
         data: {
           day: entry.day,
           periodId: entry.periodId,
@@ -146,7 +146,7 @@ export class EntryEditService {
         },
       });
       await tx.timetableEntry.update({
-        where: { id: entry.id },
+        where: { id: entry.id, tenantId },
         data: {
           day: target.day,
           periodId: target.periodId,

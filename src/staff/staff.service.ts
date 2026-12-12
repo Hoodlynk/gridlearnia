@@ -163,7 +163,7 @@ export class StaffService {
     }
     try {
       return await this.prisma.staff.update({
-        where: { id },
+        where: { id, tenantId },
         data: {
           ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
           ...(dto.departmentId !== undefined
@@ -224,7 +224,7 @@ export class StaffService {
     }
 
     await this.prisma.staff.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };
@@ -273,15 +273,19 @@ export class StaffService {
 
     if (userId) {
       const user = await this.prisma.user.findFirst({
-        where: { id: userId, tenantId, deletedAt: null },
+        where: {
+          id: userId,
+          deletedAt: null,
+          memberships: { some: { tenantId, removedAt: null } },
+        },
         select: { id: true },
       });
       if (!user) {
         throw new BadRequestException('User not found in this school');
       }
-      // Staff.userId is unique — surface a clear error instead of a raw 500.
+      // One staff profile per person per school — a clear error, not a 500.
       const taken = await this.prisma.staff.findFirst({
-        where: { userId, deletedAt: null, NOT: { id } },
+        where: { tenantId, userId, deletedAt: null, NOT: { id } },
         select: { id: true },
       });
       if (taken) {
@@ -292,7 +296,7 @@ export class StaffService {
     }
 
     return this.prisma.staff.update({
-      where: { id },
+      where: { id, tenantId },
       data: { userId },
       select: staffDetailSelect,
     });

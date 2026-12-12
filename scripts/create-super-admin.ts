@@ -92,13 +92,15 @@ async function main() {
 
   if (existing) {
     // Existing platform-level user: promote, keep their password.
-    await prisma.userRole.upsert({
-      where: {
-        userId_roleId: { userId: existing.id, roleId: superAdminRole.id },
-      },
-      update: {},
-      create: { userId: existing.id, roleId: superAdminRole.id },
+    // A platform grant (tenantId null): one per user, by a partial unique index.
+    const granted = await prisma.userRole.findFirst({
+      where: { userId: existing.id, roleId: superAdminRole.id, tenantId: null },
     });
+    if (!granted) {
+      await prisma.userRole.create({
+        data: { userId: existing.id, roleId: superAdminRole.id, tenantId: null },
+      });
+    }
     await audit('SUPER_ADMIN_PROMOTED', existing.id, email);
     console.log(`✅ Promoted existing platform user ${email} to SUPER_ADMIN.`);
     return;

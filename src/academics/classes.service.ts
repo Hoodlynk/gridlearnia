@@ -69,7 +69,7 @@ export class ClassesService {
   async update(tenantId: string, id: string, dto: UpdateClassDto) {
     await this.getOwned(tenantId, id);
     return this.prisma.class.update({
-      where: { id },
+      where: { id, tenantId },
       data: { name: dto.name },
       select: classSelect,
     });
@@ -78,7 +78,7 @@ export class ClassesService {
   async remove(tenantId: string, id: string) {
     await this.getOwned(tenantId, id);
     await this.prisma.class.update({
-      where: { id },
+      where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
     return { id };

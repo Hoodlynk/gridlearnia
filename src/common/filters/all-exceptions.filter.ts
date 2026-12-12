@@ -51,6 +51,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
     ) {
       status = HttpStatus.CONFLICT;
       message = 'A record with this value already exists';
+    } else if (
+      exception instanceof Prisma.PrismaClientKnownRequestError &&
+      exception.code === 'P2025'
+    ) {
+      // Writes are scoped `where: { id, tenantId }`, so another school's id
+      // lands here. Same answer as a missing record: don't confirm it exists.
+      status = HttpStatus.NOT_FOUND;
+      message = 'Record not found';
+    } else if (isRowLevelSecurityDenial(exception)) {
+      // Postgres refused a write to another school's rows (DB_RLS=enforce).
+      // The application check that should have caught it was missing: answer
+      // like a missing record, and flag it loudly for whoever reads the logs.
+      status = HttpStatus.NOT_FOUND;
+      message = 'Record not found';
+      this.logger.warn(
+        `Row-level security blocked a query (application filter missing?) reqId=${request.id} ${request.method} ${request.url}`,
+      );
     }
 
     // The response body stays minimal; the diagnostic detail lives here.
@@ -60,7 +77,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       `reqId=${request.id}`,
       `${request.method} ${request.url}`,
       `status=${status}`,
-      user ? `user=${user.email}` : 'user=anonymous',
+      user ? `user=${user.id}` : 'user=anonymous',
       tenant ? `tenant=${tenant.subdomain}` : null,
       `ip=${request.ip}`,
       errors !== undefined ? `errors=${JSON.stringify(errors)}` : null,
@@ -85,4 +102,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     void reply.header('x-request-id', request.id).status(status).send(body);
   }
+}
+
+/** SQLSTATE 42501 "new row violates row-level security policy", however Prisma wraps it. */
+function isRowLevelSecurityDenial(exception: unknown): boolean {
+  if (
+    !(exception instanceof Prisma.PrismaClientKnownRequestError) &&
+    !(exception instanceof Prisma.PrismaClientUnknownRequestError)
+  ) {
+    return false;
+  }
+  return /row-level security policy|42501/.test(exception.message);
 }

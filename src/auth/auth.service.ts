@@ -331,8 +331,10 @@ export class AuthService implements OnModuleInit {
   async login(dto: LoginDto, ip?: string): Promise<TwoFactorChallenge> {
     const { user, roles } = await this.authenticate(dto, ip);
     if (roles.includes('SUPER_ADMIN')) {
+      // Same answer as a wrong password: the school app never confirms that
+      // an email belongs to a platform administrator.
       this.logger.warn(`School app login denied for platform admin account: user=${user.id} ip=${ip ?? 'unknown'}`);
-      throw new ForbiddenException('Platform administrators must sign in through the admin console');
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
     return this.issueTwoFactorChallenge(user, 'school', ip);
   }
@@ -346,7 +348,7 @@ export class AuthService implements OnModuleInit {
     const { user, roles } = await this.authenticate(dto, ip);
     if (!roles.includes('SUPER_ADMIN')) {
       this.logger.warn(`Admin console login denied for non-admin account: user=${user.id} ip=${ip ?? 'unknown'}`);
-      throw new ForbiddenException('This console is restricted to platform administrators');
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
     return this.issueTwoFactorChallenge(user, 'admin', ip);
   }
@@ -561,11 +563,12 @@ export class AuthService implements OnModuleInit {
     // Same console split as step 1: a challenge from one door can't open
     // the other, even if roles changed in between.
     const { roles } = await this.rbacService.getAccess(user.id, null);
-    if (payload.portal === 'admin' && !roles.includes('SUPER_ADMIN')) {
-      throw new ForbiddenException('This console is restricted to platform administrators');
-    }
-    if (payload.portal === 'school' && roles.includes('SUPER_ADMIN')) {
-      throw new ForbiddenException('Platform administrators must sign in through the admin console');
+    const wrongDoor =
+      (payload.portal === 'admin' && !roles.includes('SUPER_ADMIN')) ||
+      (payload.portal === 'school' && roles.includes('SUPER_ADMIN'));
+    if (wrongDoor) {
+      this.logger.warn(`2FA login denied, account no longer fits the ${payload.portal} portal: user=${user.id}`);
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
     void this.prisma.user

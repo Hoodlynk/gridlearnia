@@ -105,6 +105,8 @@ model Tenant {
   importJobs            ImportJob[]
   // Public landing page at <subdomain>.<root domain>
   site                  SchoolSite?
+  siteImages            SiteImage[]
+  siteEnquiries         SiteEnquiry[]
   // Who belongs to the school, their per-school roles, and live sessions
   memberships           Membership[]
   userRoles             UserRole[]
@@ -178,6 +180,19 @@ model SchoolSite {
   // Per-school section toggles: { about, highlights, programmes, campuses, admissions, contact }
   sections Json @default("{}")
 
+  // Block-based site (src/tenants/site-content.ts validates the shape). The
+  // editor autosaves to draftContent; publishing copies it to liveContent,
+  // which is the only copy the public API serves.
+  draftContent       Json?
+  liveContent        Json?
+  draftUpdatedAt     DateTime?
+  contentPublishedAt DateTime?
+
+  whatsapp     String? @db.VarChar(40)
+  officeHours  String? @db.VarChar(120)
+  // One line across the top of every page: { text, link?: { label, to } }
+  announcement Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -185,6 +200,46 @@ model SchoolSite {
 
   @@index([published])
   @@map("school_sites")
+}
+
+// A photo a school uploaded for its site. Block content refers to it by id
+// (never by storage key); the key is always under the tenant's own prefix.
+model SiteImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  key       String   @db.VarChar(500)
+  mimeType  String   @db.VarChar(50)
+  bytes     Int
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("site_images")
+}
+
+// A message sent through the contact form on a school's public site.
+model SiteEnquiry {
+  id        String            @id @default(uuid()) @db.Uuid
+  tenantId  String            @db.Uuid
+  name      String            @db.VarChar(120)
+  email     String            @db.VarChar(255)
+  phone     String?           @db.VarChar(40)
+  message   String            @db.VarChar(2000)
+  status    SiteEnquiryStatus @default(NEW)
+  createdAt DateTime          @default(now())
+  handledAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, status, createdAt])
+  @@map("site_enquiries")
+}
+
+enum SiteEnquiryStatus {
+  NEW
+  HANDLED
 }
 
 // ============================================

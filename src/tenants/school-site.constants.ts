@@ -48,6 +48,12 @@ export const MAX_HERO_BYTES = 5 * 1024 * 1024;
 
 export const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 
+/** Public phone numbers (landing page contact, WhatsApp, enquiry form). */
+export const PHONE_PATTERN = /^[+()0-9 -]{7,40}$/;
+
+/** Uploaded site photos share the banner's limit. */
+export const MAX_SITE_IMAGE_BYTES = 5 * 1024 * 1024;
+
 /**
  * JSON columns are read back defensively: a row written before a field
  * existed, or edited by hand, must not break the public page or leak an

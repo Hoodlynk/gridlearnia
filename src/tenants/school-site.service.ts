@@ -11,21 +11,9 @@ import {
   normaliseSections,
   normaliseSocials,
 } from './school-site.constants';
-
-const ALLOWED_HERO_TYPES: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/webp': 'webp',
-};
-
-const isPng = (b: Buffer) =>
-  b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-const isJpeg = (b: Buffer) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
-const isWebp = (b: Buffer) =>
-  b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WEBP';
-
-const MAGIC: Record<string, (b: Buffer) => boolean> = { png: isPng, jpg: isJpeg, webp: isWebp };
+import { collectImageIds, normaliseAnnouncement, normaliseSiteContent } from './site-content';
+import { checkSiteImage } from './site-image-file';
+import { loadSiteLiveData } from './site-live-data';
 
 /** Scalar fields copied straight from the DTO: undefined = untouched, null = cleared. */
 const SCALAR_FIELDS = [
@@ -41,6 +29,8 @@ const SCALAR_FIELDS = [
   'phone',
   'address',
   'website',
+  'whatsapp',
+  'officeHours',
 ] as const;
 
 /**
@@ -81,6 +71,13 @@ export class SchoolSiteService {
     }
     if (dto.socials !== undefined) {
       data.socials = normaliseSocials(dto.socials) as Prisma.InputJsonValue;
+    }
+    if (dto.announcement !== undefined) {
+      // Validated by the DTO; normalised again so only { text, link? } is stored.
+      const announcement = normaliseAnnouncement(dto.announcement);
+      data.announcement = announcement
+        ? (announcement as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull;
     }
 
     const existing = await this.prisma.schoolSite.findUnique({ where: { tenantId } });
@@ -129,17 +126,7 @@ export class SchoolSiteService {
     actorId: string,
     file: { buffer: Buffer; mimeType: string },
   ) {
-    const extension = ALLOWED_HERO_TYPES[file.mimeType.toLowerCase()];
-    if (!extension) {
-      throw new BadRequestException('The banner must be a PNG, JPEG or WebP image');
-    }
-    if (file.buffer.length === 0) throw new BadRequestException('The file is empty');
-    if (file.buffer.length > MAX_HERO_BYTES) {
-      throw new BadRequestException('The banner must be 5 MB or smaller');
-    }
-    if (!MAGIC[extension](file.buffer)) {
-      throw new BadRequestException(`The file is not a valid ${extension.toUpperCase()} image`);
-    }
+    const { ext: extension } = checkSiteImage(file, MAX_HERO_BYTES, 'The banner');
 
     // The key is built here, under this tenant's own prefix, and never taken
     // from the client, so one school can't point its page at another's file.
@@ -190,6 +177,84 @@ export class SchoolSiteService {
       summary: 'School landing page banner removed',
     });
     await this.deleteOwnedHero(tenantId, previous?.heroKey);
+    return this.toView(tenantId, site);
+  }
+
+  // ── Block-based site: draft → publish ──────────────────────────────────────
+
+  /**
+   * The editor's autosave. The content is parsed through the allow-list and
+   * every uploaded image it names must be one of this school's own. No audit
+   * record: this runs every few seconds while someone types.
+   */
+  async saveDraft(tenantId: string, input: unknown) {
+    const content = normaliseSiteContent(input);
+    const imageIds = collectImageIds(content);
+    if (imageIds.length > 0) {
+      const owned = await this.prisma.siteImage.findMany({
+        where: { tenantId, id: { in: imageIds } },
+        select: { id: true },
+      });
+      if (owned.length !== imageIds.length) throw new BadRequestException('Unknown image');
+    }
+
+    const now = new Date();
+    const draft = content as unknown as Prisma.InputJsonValue;
+    const site = await this.prisma.schoolSite.upsert({
+      where: { tenantId },
+      create: { tenantId, draftContent: draft, draftUpdatedAt: now },
+      update: { draftContent: draft, draftUpdatedAt: now },
+    });
+    return {
+      draftUpdatedAt: site.draftUpdatedAt,
+      hasUnpublishedChanges: hasUnpublishedChanges(site),
+    };
+  }
+
+  /** Make the draft the live site (and put the page online). */
+  async publish(tenantId: string, actorId: string) {
+    const existing = await this.prisma.schoolSite.findUnique({ where: { tenantId } });
+    if (!existing?.draftContent) throw new BadRequestException('There is no draft to publish');
+    // Re-checked so a row edited by hand can never reach the public page.
+    const content = normaliseSiteContent(existing.draftContent) as unknown as Prisma.InputJsonValue;
+
+    const now = new Date();
+    const site = await this.prisma.schoolSite.update({
+      where: { tenantId },
+      data: {
+        liveContent: content,
+        contentPublishedAt: now,
+        published: true,
+        ...(!existing.published || !existing.publishedAt ? { publishedAt: now } : {}),
+      },
+    });
+
+    void this.audit.record({
+      action: 'SCHOOL_SITE_PUBLISHED',
+      tenantId,
+      actorId,
+      resourceType: 'school_site',
+      resourceId: site.id,
+      metadata: { pages: (existing.draftContent as { pages?: unknown[] }).pages?.length ?? 0 },
+      summary: 'School website published',
+    });
+    return this.toView(tenantId, site);
+  }
+
+  /** Throw the draft away: the editor goes back to what is live (or nothing). */
+  async discardDraft(tenantId: string) {
+    const existing = await this.prisma.schoolSite.findUnique({ where: { tenantId } });
+    const data = {
+      draftContent: existing?.liveContent
+        ? (existing.liveContent as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+      draftUpdatedAt: existing?.contentPublishedAt ?? null,
+    };
+    const site = await this.prisma.schoolSite.upsert({
+      where: { tenantId },
+      create: { tenantId, ...data },
+      update: data,
+    });
     return this.toView(tenantId, site);
   }
 
@@ -251,6 +316,25 @@ export class SchoolSiteService {
       socials: normaliseSocials(site?.socials),
       sections: normaliseSections(site?.sections),
       updatedAt: site?.updatedAt ?? null,
+      // Block-based site
+      draft: site?.draftContent ?? null,
+      liveContent: site?.liveContent ?? null,
+      draftUpdatedAt: site?.draftUpdatedAt ?? null,
+      contentPublishedAt: site?.contentPublishedAt ?? null,
+      hasUnpublishedChanges: hasUnpublishedChanges(site),
+      whatsapp: site?.whatsapp ?? null,
+      officeHours: site?.officeHours ?? null,
+      announcement: normaliseAnnouncement(site?.announcement),
+      liveData: await loadSiteLiveData(this.prisma, tenantId),
     };
   }
+}
+
+/** A draft exists that differs from (or was saved after) what is live. */
+export function hasUnpublishedChanges(
+  site: Pick<SchoolSite, 'draftContent' | 'liveContent' | 'draftUpdatedAt' | 'contentPublishedAt'> | null,
+): boolean {
+  if (!site?.draftContent) return false;
+  if (!site.liveContent || !site.contentPublishedAt) return true;
+  return !!site.draftUpdatedAt && site.draftUpdatedAt.getTime() > site.contentPublishedAt.getTime();
 }

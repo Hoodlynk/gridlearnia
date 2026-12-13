@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { CampusStatus, TenantStatus } from '@prisma/client';
+import { HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { TenantStatus } from '@prisma/client';
 import { isReservedSubdomain, isValidSubdomain } from '../common/utils/subdomain';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -8,11 +8,37 @@ import {
   normaliseSections,
   normaliseSocials,
 } from '../tenants/school-site.constants';
+import {
+  normaliseAnnouncement,
+  normaliseSiteContent,
+  SiteContent,
+} from '../tenants/site-content';
+import {
+  loadSiteCampuses,
+  loadSiteProgrammes,
+  loadSiteTerms,
+} from '../tenants/site-live-data';
+import { CreateSiteEnquiryDto } from './dto/create-site-enquiry.dto';
 
 /** Only these schools have a public page. Suspension takes the page down. */
 export const LIVE_TENANT_STATUSES: TenantStatus[] = [TenantStatus.ACTIVE, TenantStatus.TRIAL];
 
 export type PublicSiteAsset = 'logo' | 'hero';
+
+/** Contact-form messages one school accepts in any rolling 24 hours. */
+export const MAX_ENQUIRIES_PER_DAY = 200;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Published block content, re-checked on the way out; out of shape → null. */
+function readContent(value: unknown): SiteContent | null {
+  if (value === null || value === undefined) return null;
+  try {
+    return normaliseSiteContent(value);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The anonymous read side of school landing pages.
@@ -39,34 +65,21 @@ export class PublicSitesService {
     const tenant = await this.findLiveTenant(subdomain);
     const site = tenant.site!;
     const sections = normaliseSections(site.sections);
+    const content = readContent(site.liveContent);
+    // A block-based site decides itself which live data it shows; the
+    // legacy page still honours its section switches.
+    const withProgrammes = !!content || sections.programmes;
+    const withCampuses = !!content || sections.campuses;
+    // Blocks render admissions status and contact details (contact block,
+    // footer) from these, so a block site always gets them.
+    const withAdmissions = !!content || sections.admissions;
+    const withContact = !!content || sections.contact;
 
-    const [campuses, programmes] = await Promise.all([
-      sections.campuses
-        ? this.prisma.campus.findMany({
-            where: { tenantId: tenant.id, status: CampusStatus.ACTIVE, deletedAt: null },
-            select: { name: true, address: true, phone: true, isMain: true },
-            orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
-          })
-        : Promise.resolve([]),
-      sections.programmes
-        ? this.prisma.section.findMany({
-            where: { tenantId: tenant.id, deletedAt: null },
-            select: { name: true, order: true, curriculum: { select: { name: true } } },
-            orderBy: [{ order: 'asc' }, { name: 'asc' }],
-          })
-        : Promise.resolve([]),
+    const [campuses, programmes, terms] = await Promise.all([
+      withCampuses ? loadSiteCampuses(this.prisma, tenant.id) : Promise.resolve([]),
+      withProgrammes ? loadSiteProgrammes(this.prisma, tenant.id) : Promise.resolve([]),
+      loadSiteTerms(this.prisma, tenant.id),
     ]);
-
-    // A section exists once per campus; the public page lists each level once.
-    const seen = new Set<string>();
-    const uniqueProgrammes = programmes
-      .filter((p) => {
-        const key = p.name.trim().toLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .map((p) => ({ name: p.name, curriculum: p.curriculum?.name ?? null }));
 
     return {
       subdomain: tenant.subdomain,
@@ -82,10 +95,10 @@ export class PublicSitesService {
       brandPrimary: site.brandPrimary,
       brandSecondary: site.brandSecondary,
       highlights: sections.highlights ? normaliseHighlights(site.highlights) : [],
-      admissions: sections.admissions
+      admissions: withAdmissions
         ? { open: site.admissionsOpen, note: site.admissionsNote }
         : null,
-      contact: sections.contact
+      contact: withContact
         ? {
             email: site.publicEmail,
             phone: site.phone,
@@ -94,10 +107,15 @@ export class PublicSitesService {
           }
         : null,
       socials: normaliseSocials(site.socials),
-      programmes: uniqueProgrammes,
+      programmes,
       campuses,
       sections,
       updatedAt: site.updatedAt,
+      content,
+      whatsapp: site.whatsapp,
+      officeHours: site.officeHours,
+      announcement: normaliseAnnouncement(site.announcement),
+      terms,
     };
   }
 
@@ -109,6 +127,51 @@ export class PublicSitesService {
       throw new NotFoundException('No image');
     }
     return this.storage.presignDownload(key);
+  }
+
+  /** A short-lived URL for a photo that belongs to this live school. */
+  async getImageUrl(subdomain: string, imageId: string) {
+    const tenant = await this.findLiveTenant(subdomain);
+    if (!UUID.test(imageId ?? '') || !this.storage.isConfigured) throw new NotFoundException('No image');
+    const image = await this.prisma.siteImage.findFirst({
+      where: { id: imageId, tenantId: tenant.id },
+      select: { key: true },
+    });
+    if (!image) throw new NotFoundException('No image');
+    return this.storage.presignDownload(image.key);
+  }
+
+  /**
+   * Store a contact-form message for a live school. A filled-in honeypot
+   * gets the same answer as a real message but nothing is saved. Each
+   * school accepts at most MAX_ENQUIRIES_PER_DAY in any rolling 24 hours.
+   */
+  async createEnquiry(subdomain: string, dto: CreateSiteEnquiryDto): Promise<{ received: true }> {
+    const tenant = await this.findLiveTenant(subdomain);
+    if (typeof dto.website === 'string' && dto.website.trim() !== '') return { received: true };
+
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recent = await this.prisma.siteEnquiry.count({
+      where: { tenantId: tenant.id, createdAt: { gte: since } },
+    });
+    if (recent >= MAX_ENQUIRIES_PER_DAY) {
+      throw new HttpException(
+        'This school is receiving too many messages right now. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    await this.prisma.siteEnquiry.create({
+      data: {
+        tenantId: tenant.id,
+        name: dto.name.trim(),
+        email: dto.email.trim(),
+        phone: dto.phone?.trim() || null,
+        message: dto.message.trim(),
+      },
+      select: { id: true },
+    });
+    return { received: true };
   }
 
   private async findLiveTenant(subdomain: string) {

@@ -42,6 +42,9 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
   'test',
   'demo',
   'sandbox',
+  // The site builder's own hosts (draft previews)
+  'preview',
+  'draft',
   'schools',
   'school',
   'sites',

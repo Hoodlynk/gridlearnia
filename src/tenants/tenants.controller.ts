@@ -4,8 +4,13 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
   Patch,
   Post,
+  Put,
+  Query,
   Req,
 } from '@nestjs/common';
 import {
@@ -23,9 +28,16 @@ import { SafeUser } from '../common/types';
 import { firstFile } from '../common/utils/multipart';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
 import { SchoolBrandingService } from './branding.service';
+import {
+  ListSiteEnquiriesQueryDto,
+  SaveSiteDraftDto,
+  UpdateSiteEnquiryDto,
+} from './dto/site-builder.dto';
 import { UpdateSchoolSiteDto } from './dto/update-school-site.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { SchoolSiteService } from './school-site.service';
+import { SiteEnquiriesService } from './site-enquiries.service';
+import { SiteImagesService } from './site-images.service';
 import { TenantsService } from './tenants.service';
 
 @ApiTags('tenants')
@@ -37,6 +49,8 @@ export class TenantsController {
     private readonly tenantsService: TenantsService,
     private readonly branding: SchoolBrandingService,
     private readonly site: SchoolSiteService,
+    private readonly siteImages: SiteImagesService,
+    private readonly enquiries: SiteEnquiriesService,
   ) {}
 
   @Get('me')
@@ -126,6 +140,96 @@ export class TenantsController {
   @ApiOperation({ summary: 'Remove the landing page banner' })
   removeSiteHero(@CurrentTenant() tenant: Tenant, @CurrentUser() user: SafeUser) {
     return this.site.removeHero(tenant.id, user.id);
+  }
+
+  // ── Block-based website: draft, publish, photos, enquiries ───────────────
+
+  @Put('me/site/draft')
+  @RequirePermissions('school-settings:update')
+  @ApiOperation({ summary: 'Autosave the website draft (body { content: SiteContent })' })
+  saveSiteDraft(@CurrentTenant() tenant: Tenant, @Body() dto: SaveSiteDraftDto) {
+    return this.site.saveDraft(tenant.id, dto.content);
+  }
+
+  @Post('me/site/publish')
+  @HttpCode(200)
+  @RequirePermissions('school-settings:update')
+  @ApiOperation({ summary: 'Publish the website draft and put the site online' })
+  publishSite(@CurrentTenant() tenant: Tenant, @CurrentUser() user: SafeUser) {
+    return this.site.publish(tenant.id, user.id);
+  }
+
+  @Post('me/site/discard')
+  @HttpCode(200)
+  @RequirePermissions('school-settings:update')
+  @ApiOperation({ summary: 'Discard the website draft and go back to the live version' })
+  discardSiteDraft(@CurrentTenant() tenant: Tenant) {
+    return this.site.discardDraft(tenant.id);
+  }
+
+  @Get('me/site/images')
+  @RequirePermissions('school-settings:view')
+  @ApiOperation({ summary: "The school's uploaded website photos, newest first (max 200)" })
+  listSiteImages(@CurrentTenant() tenant: Tenant) {
+    return this.siteImages.list(tenant.id);
+  }
+
+  @Post('me/site/images')
+  @RequirePermissions('school-settings:update')
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Upload a website photo: multipart "file", PNG/JPEG/WebP up to 5MB',
+  })
+  async uploadSiteImage(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Req() req: FastifyRequest,
+  ) {
+    const upload = await readUpload(req);
+    return this.siteImages.upload(tenant.id, user.id, upload);
+  }
+
+  @Get('me/site/images/:id/url')
+  @RequirePermissions('school-settings:view')
+  @ApiOperation({ summary: 'A short-lived URL for one of the school’s website photos' })
+  getSiteImageUrl(@CurrentTenant() tenant: Tenant, @Param('id', ParseUUIDPipe) id: string) {
+    return this.siteImages.url(tenant.id, id);
+  }
+
+  @Delete('me/site/images/:id')
+  @RequirePermissions('school-settings:update')
+  @ApiOperation({ summary: 'Delete a website photo' })
+  deleteSiteImage(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.siteImages.remove(tenant.id, user.id, id);
+  }
+
+  @Get('me/site/enquiries')
+  @RequirePermissions('school-settings:view')
+  @ApiOperation({ summary: 'Messages sent through the website contact form, newest first' })
+  listSiteEnquiries(@CurrentTenant() tenant: Tenant, @Query() query: ListSiteEnquiriesQueryDto) {
+    return this.enquiries.list(tenant.id, query.status);
+  }
+
+  @Patch('me/site/enquiries/:id')
+  @RequirePermissions('school-settings:update')
+  @ApiOperation({ summary: 'Mark a website enquiry NEW or HANDLED' })
+  updateSiteEnquiry(
+    @CurrentTenant() tenant: Tenant,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSiteEnquiryDto,
+  ) {
+    return this.enquiries.setStatus(tenant.id, id, dto.status);
+  }
+
+  @Delete('me/site/enquiries/:id')
+  @RequirePermissions('school-settings:update')
+  @ApiOperation({ summary: 'Delete a website enquiry' })
+  deleteSiteEnquiry(@CurrentTenant() tenant: Tenant, @Param('id', ParseUUIDPipe) id: string) {
+    return this.enquiries.remove(tenant.id, id);
   }
 }
 

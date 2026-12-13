@@ -14,11 +14,51 @@ import {
   Max,
   MaxLength,
   Min,
+  Validate,
   ValidateNested,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
-import { HEX_COLOUR, MAX_HIGHLIGHTS } from '../school-site.constants';
+import { HEX_COLOUR, MAX_HIGHLIGHTS, PHONE_PATTERN } from '../school-site.constants';
+import { isSiteLinkTarget } from '../site-content';
 
 const HTTPS_URL = { protocols: ['https'], require_protocol: true };
+
+@ValidatorConstraint({ name: 'siteLinkTarget' })
+class SiteLinkTargetConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return typeof value === 'string' && isSiteLinkTarget(value.trim());
+  }
+  defaultMessage(): string {
+    return '$property must be a page address (e.g. "admissions"), "" for home, or an https:// URL';
+  }
+}
+
+export class SiteAnnouncementLinkDto {
+  @ApiPropertyOptional({ example: 'Book a visit' })
+  @IsString()
+  @Length(1, 40)
+  label: string;
+
+  @ApiPropertyOptional({ example: 'admissions' })
+  @IsString()
+  @MaxLength(300)
+  @Validate(SiteLinkTargetConstraint)
+  to: string;
+}
+
+export class SiteAnnouncementDto {
+  @ApiPropertyOptional({ example: 'Open day: Saturday 14 March, 9am' })
+  @IsString()
+  @Length(1, 160)
+  text: string;
+
+  @ApiPropertyOptional({ type: SiteAnnouncementLinkDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SiteAnnouncementLinkDto)
+  link?: SiteAnnouncementLinkDto;
+}
 
 export class SiteHighlightDto {
   @ApiPropertyOptional({ example: 'Small classes' })
@@ -125,7 +165,7 @@ export class UpdateSchoolSiteDto {
   @ApiPropertyOptional({ example: '+254 700 000 000' })
   @IsOptional()
   @IsString()
-  @Matches(/^[+()0-9 -]{7,40}$/, { message: 'phone may only contain digits, spaces, +, - and brackets' })
+  @Matches(PHONE_PATTERN, { message: 'phone may only contain digits, spaces, +, - and brackets' })
   phone?: string | null;
 
   @ApiPropertyOptional({ example: 'Ngong Road, Nairobi' })
@@ -151,4 +191,22 @@ export class UpdateSchoolSiteDto {
   @ValidateNested()
   @Type(() => SiteSectionsDto)
   sections?: SiteSectionsDto;
+
+  @ApiPropertyOptional({ example: '+254 700 000 000' })
+  @IsOptional()
+  @IsString()
+  @Matches(PHONE_PATTERN, { message: 'whatsapp may only contain digits, spaces, +, - and brackets' })
+  whatsapp?: string | null;
+
+  @ApiPropertyOptional({ example: 'Mon–Fri, 8am–4pm' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  officeHours?: string | null;
+
+  @ApiPropertyOptional({ type: SiteAnnouncementDto, nullable: true })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SiteAnnouncementDto)
+  announcement?: SiteAnnouncementDto | null;
 }

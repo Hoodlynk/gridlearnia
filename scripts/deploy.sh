@@ -24,4 +24,4 @@ ssh -i "$KEY" "$HOST" "sudo -u gridlearnia -H bash -lc '
 
 echo "Checking health..."
 sleep 5
-curl -fsS https://api.gridlearnia.hoodlynkinnovations.com/api/v1/health && echo
+curl -fsS https://api.gridlearnia.com/api/v1/health && echo

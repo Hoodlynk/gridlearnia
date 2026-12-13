@@ -7,6 +7,8 @@ import { PlatformTenantModulesController } from './platform-tenant-modules.contr
 import { PlatformTenantsController } from './platform-tenants.controller';
 import { OffboardingService } from './offboarding/offboarding.service';
 import { SchoolSiteService } from './school-site.service';
+import { SiteEnquiriesService } from './site-enquiries.service';
+import { SiteImagesService } from './site-images.service';
 import { TenantModulesService } from './tenant-modules.service';
 import { TenantsController } from './tenants.controller';
 import { TenantsService } from './tenants.service';
@@ -25,6 +27,8 @@ import { TenantsService } from './tenants.service';
     TenantModulesService,
     SchoolBrandingService,
     SchoolSiteService,
+    SiteImagesService,
+    SiteEnquiriesService,
     OffboardingService,
   ],
 })

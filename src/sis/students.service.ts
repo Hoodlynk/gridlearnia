@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AdmissionNumbersService } from './admission-numbers.service';
 import {
   CreateAndLinkGuardianDto,
   LinkGuardianDto,
@@ -69,7 +70,10 @@ const studentDetailSelect = {
 
 @Injectable()
 export class StudentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly admissionNumbers: AdmissionNumbersService,
+  ) {}
 
   async list(
     tenantId: string,
@@ -111,23 +115,27 @@ export class StudentsService {
   async create(tenantId: string, dto: CreateStudentDto) {
     await this.assertCampus(tenantId, dto.campusId);
     try {
-      return await this.prisma.student.create({
-        data: {
-          tenantId,
-          campusId: dto.campusId,
-          admissionNumber: dto.admissionNumber,
-          firstName: dto.firstName,
-          middleName: dto.middleName ?? null,
-          lastName: dto.lastName,
-          gender: dto.gender ?? null,
-          dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
-          status: dto.status ?? 'ACTIVE',
-          email: dto.email ?? null,
-          phone: dto.phone ?? null,
-          address: dto.address ?? null,
-          admittedOn: dto.admittedOn ? new Date(dto.admittedOn) : null,
-        },
-        select: studentDetailSelect,
+      return await this.prisma.$transaction(async (tx) => {
+        const admissionNumber =
+          dto.admissionNumber?.trim() || (await this.admissionNumbers.assign(tx, tenantId));
+        return tx.student.create({
+          data: {
+            tenantId,
+            campusId: dto.campusId,
+            admissionNumber,
+            firstName: dto.firstName,
+            middleName: dto.middleName ?? null,
+            lastName: dto.lastName,
+            gender: dto.gender ?? null,
+            dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
+            status: dto.status ?? 'ACTIVE',
+            email: dto.email ?? null,
+            phone: dto.phone ?? null,
+            address: dto.address ?? null,
+            admittedOn: dto.admittedOn ? new Date(dto.admittedOn) : null,
+          },
+          select: studentDetailSelect,
+        });
       });
     } catch (e) {
       throw this.mapAdmissionConflict(e);

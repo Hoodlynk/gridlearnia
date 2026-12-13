@@ -16,11 +16,16 @@ export class CreateStudentDto {
   @IsUUID()
   campusId: string;
 
-  @ApiProperty({ example: 'ADM-2026-001', description: 'Unique within the school' })
+  @ApiPropertyOptional({
+    example: 'KHS-0042',
+    description:
+      "Unique within the school. Leave it out to have the next number assigned from the school's letters.",
+  })
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(50)
-  admissionNumber: string;
+  admissionNumber?: string;
 
   @ApiProperty({ example: 'Jane' })
   @IsString()

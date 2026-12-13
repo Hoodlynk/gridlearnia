@@ -41,6 +41,13 @@ model Tenant {
   // PDF can embed directly, so validating at upload keeps rendering total).
   logoKey String? @db.VarChar(500)
 
+  // Admission numbers: the school picks the letters, GridLearnia assigns the
+  // number in order when a student is admitted (KHS-0001, KHS-0002, ...).
+  // No prefix set means the school's initials. The counter only ever grows,
+  // so a number is never handed out twice, even after a student is removed.
+  admissionPrefix  String? @db.VarChar(5)
+  admissionCounter Int     @default(0)
+
   // Tenant configuration
   settings Json @default("{}")
 

@@ -360,6 +360,18 @@ export class PapersService {
         throw new BadRequestException('The term must belong to the academic year of every class');
       }
     }
+    // A series fixes the year, and its term is used when none is given.
+    let seriesTermId: string | null = null;
+    if (dto.seriesId) {
+      const series = await this.prisma.examSeries.findFirst({
+        where: { id: dto.seriesId, tenantId, deletedAt: null },
+        select: { academicYearId: true, termId: true },
+      });
+      if (!series || classes.some((c) => c.academicYearId !== series.academicYearId)) {
+        throw new BadRequestException("Every class must be in the exam series' academic year");
+      }
+      seriesTermId = series.termId;
+    }
     const existing = await this.prisma.assessment.findMany({
       where: { tenantId, examPaperId: id, classId: { in: dto.classIds }, deletedAt: null },
       select: { classId: true },
@@ -372,7 +384,8 @@ export class PapersService {
         classId: c.id,
         subjectId: paper.subject.id,
         academicYearId: c.academicYearId,
-        termId: dto.termId ?? null,
+        termId: dto.termId ?? seriesTermId,
+        seriesId: dto.seriesId ?? null,
         examPaperId: id,
         name: (dto.name?.trim() || paper.title).slice(0, 100),
         maxScore: paper.totalMarks,

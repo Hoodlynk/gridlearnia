@@ -36,6 +36,7 @@ export class AssessmentController {
   @ApiQuery({ name: 'academicYearId', required: false })
   @ApiQuery({ name: 'subjectId', required: false })
   @ApiQuery({ name: 'termId', required: false })
+  @ApiQuery({ name: 'seriesId', required: false })
   @ApiOperation({ summary: 'List assessments' })
   list(
     @CurrentTenant() tenant: Tenant,
@@ -43,12 +44,14 @@ export class AssessmentController {
     @Query('academicYearId') academicYearId?: string,
     @Query('subjectId') subjectId?: string,
     @Query('termId') termId?: string,
+    @Query('seriesId') seriesId?: string,
   ) {
     return this.service.list(tenant.id, {
       classId,
       academicYearId,
       subjectId,
       termId,
+      seriesId,
     });
   }
 

@@ -11,6 +11,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -27,6 +28,11 @@ export class CreateAssessmentDto {
   @IsOptional()
   @IsUUID()
   termId?: string;
+
+  @ApiPropertyOptional({ description: 'Exam series it belongs to' })
+  @IsOptional()
+  @IsUUID()
+  seriesId?: string;
 
   @ApiProperty({ example: 'Mid-Term Exam' })
   @IsString()
@@ -69,6 +75,12 @@ export class UpdateAssessmentDto {
   @IsOptional()
   @IsUUID()
   termId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Exam series; null takes it out' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  seriesId?: string | null;
 }
 
 export class SaveScoreEntryDto {

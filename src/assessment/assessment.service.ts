@@ -18,6 +18,8 @@ const assessmentSelect = {
   maxScore: true,
   date: true,
   termId: true,
+  examPaperId: true,
+  series: { select: { id: true, name: true } },
   subject: { select: { id: true, code: true, name: true } },
   class: {
     select: {
@@ -42,6 +44,7 @@ export class AssessmentService {
       academicYearId?: string;
       subjectId?: string;
       termId?: string;
+      seriesId?: string;
     },
   ) {
     const rows = await this.prisma.assessment.findMany({
@@ -54,6 +57,7 @@ export class AssessmentService {
           : {}),
         ...(filters.subjectId ? { subjectId: filters.subjectId } : {}),
         ...(filters.termId ? { termId: filters.termId } : {}),
+        ...(filters.seriesId ? { seriesId: filters.seriesId } : {}),
       },
       select: assessmentSelect,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
@@ -74,6 +78,9 @@ export class AssessmentService {
     if (dto.termId) {
       await this.assertTerm(cls.academicYearId, dto.termId);
     }
+    if (dto.seriesId) {
+      await this.assertSeries(tenantId, cls.academicYearId, dto.seriesId);
+    }
 
     const created = await this.prisma.assessment.create({
       data: {
@@ -82,6 +89,7 @@ export class AssessmentService {
         subjectId: dto.subjectId,
         academicYearId: cls.academicYearId,
         termId: dto.termId ?? null,
+        seriesId: dto.seriesId ?? null,
         name: dto.name,
         maxScore: dto.maxScore ?? 100,
         date: dto.date ? new Date(dto.date) : null,
@@ -96,6 +104,9 @@ export class AssessmentService {
     if (dto.termId) {
       await this.assertTerm(existing.academicYearId, dto.termId);
     }
+    if (dto.seriesId) {
+      await this.assertSeries(tenantId, existing.academicYearId, dto.seriesId);
+    }
     const updated = await this.prisma.assessment.update({
       where: { id, tenantId },
       data: {
@@ -105,6 +116,7 @@ export class AssessmentService {
           ? { date: dto.date ? new Date(dto.date) : null }
           : {}),
         ...(dto.termId !== undefined ? { termId: dto.termId } : {}),
+        ...(dto.seriesId !== undefined ? { seriesId: dto.seriesId } : {}),
       },
       select: assessmentSelect,
     });
@@ -368,6 +380,18 @@ export class AssessmentService {
     if (!term) {
       throw new BadRequestException(
         'Term not found in the class academic year',
+      );
+    }
+  }
+
+  private async assertSeries(tenantId: string, academicYearId: string, seriesId: string) {
+    const series = await this.prisma.examSeries.findFirst({
+      where: { id: seriesId, tenantId, deletedAt: null },
+      select: { academicYearId: true },
+    });
+    if (!series || series.academicYearId !== academicYearId) {
+      throw new BadRequestException(
+        'Exam series not found in the class academic year',
       );
     }
   }

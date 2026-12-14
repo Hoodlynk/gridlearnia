@@ -252,6 +252,11 @@ export class CreateAssessmentsFromPaperDto {
   @IsOptional()
   @IsDateString()
   date?: string;
+
+  @ApiPropertyOptional({ description: 'Exam series the assessments belong to' })
+  @IsOptional()
+  @IsUUID()
+  seriesId?: string;
 }
 
 export const DIFFICULTIES: QuestionDifficulty[] = ['EASY', 'MEDIUM', 'HARD'];

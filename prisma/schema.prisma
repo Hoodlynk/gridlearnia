@@ -89,6 +89,8 @@ model Tenant {
   assessmentScores      AssessmentScore[]
   questions             Question[]
   examPapers            ExamPaper[]
+  examSeries            ExamSeries[]
+  questionScores        QuestionScore[]
   examImages            ExamImage[]
   // Staff & teaching (Phase 4)
   staff                 Staff[]
@@ -847,6 +849,7 @@ model AcademicYear {
   classes             Class[]
   enrollments         Enrollment[]
   assessments         Assessment[]
+  examSeries          ExamSeries[]
   teachingAssignments TeachingAssignment[]
   timetables          Timetable[]
   feeStructures       FeeStructure[]
@@ -868,6 +871,7 @@ model AcademicTerm {
 
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
   assessments  Assessment[]
+  examSeries   ExamSeries[]
   timetables   Timetable[]
   feeItems     FeeItem[]
   invoices     Invoice[]
@@ -1120,6 +1124,7 @@ model Enrollment {
   campus            Campus             @relation(fields: [campusId], references: [id], onDelete: Cascade)
   attendanceRecords AttendanceRecord[]
   scores            AssessmentScore[]
+  questionScores    QuestionScore[]
 
   @@unique([studentId, academicYearId])
   @@index([tenantId])
@@ -1183,6 +1188,8 @@ model Assessment {
   termId      String?   @db.Uuid
   // The paper this assessment was set from, when it was built in GridLearnia.
   examPaperId String?   @db.Uuid
+  // The exam sitting it belongs to ("End of Term 2 2026"), for results analysis.
+  seriesId    String?   @db.Uuid
   name        String    @db.VarChar(100) // "Mid-Term", "CAT 1"
   maxScore    Decimal   @default(100) @db.Decimal(6, 2)
   date        DateTime? @db.Date
@@ -1191,20 +1198,74 @@ model Assessment {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  class        Class             @relation(fields: [classId], references: [id], onDelete: Cascade)
-  subject      Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  academicYear AcademicYear      @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
-  term         AcademicTerm?     @relation(fields: [termId], references: [id], onDelete: SetNull)
-  examPaper    ExamPaper?        @relation(fields: [examPaperId], references: [id], onDelete: SetNull)
-  scores       AssessmentScore[]
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  class          Class             @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject        Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  academicYear   AcademicYear      @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  term           AcademicTerm?     @relation(fields: [termId], references: [id], onDelete: SetNull)
+  examPaper      ExamPaper?        @relation(fields: [examPaperId], references: [id], onDelete: SetNull)
+  series         ExamSeries?       @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  scores         AssessmentScore[]
+  questionScores QuestionScore[]
 
   @@index([tenantId])
   @@index([classId])
   @@index([subjectId])
   @@index([academicYearId])
   @@index([examPaperId])
+  @@index([seriesId])
   @@map("assessments")
+}
+
+// One exam sitting across subjects and classes ("End of Term 2 2026"). Its
+// assessments are analysed together: merit lists, subject and stream means,
+// grade distribution, and change since the previous series.
+model ExamSeries {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @db.Uuid
+  academicYearId String    @db.Uuid
+  termId         String?   @db.Uuid
+  name           String    @db.VarChar(100)
+  // When the series was sat; orders series for "change since last time".
+  startDate      DateTime? @db.Date
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear  @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  term         AcademicTerm? @relation(fields: [termId], references: [id], onDelete: SetNull)
+  assessments  Assessment[]
+
+  @@index([tenantId])
+  @@index([academicYearId])
+  @@map("exam_series")
+}
+
+// A student's marks on one question of a paper-based assessment. Their
+// AssessmentScore is kept equal to the sum, and item analysis reads these.
+model QuestionScore {
+  id           String  @id @default(uuid()) @db.Uuid
+  tenantId     String  @db.Uuid
+  assessmentId String  @db.Uuid
+  enrollmentId String  @db.Uuid
+  questionId   String  @db.Uuid
+  score        Decimal @db.Decimal(6, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  question   Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([assessmentId, enrollmentId, questionId])
+  @@index([tenantId])
+  @@index([enrollmentId])
+  @@index([questionId])
+  @@map("question_scores")
 }
 
 // ============================================
@@ -1260,6 +1321,7 @@ model Question {
   subject Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   grade   Grade?          @relation(fields: [gradeId], references: [id], onDelete: SetNull)
   uses    ExamPaperItem[]
+  scores  QuestionScore[]
 
   @@index([tenantId, subjectId])
   @@index([gradeId])

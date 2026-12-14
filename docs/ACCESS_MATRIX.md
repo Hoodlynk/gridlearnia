@@ -3,7 +3,7 @@
 Generated from the route decorators by `npm run access-matrix`; do not edit by hand.
 The route audit test fails when this file is out of date or a route declares no access.
 
-306 routes: 245 permission, 11 persona, 16 public, 11 signed-in, 23 super-admin.
+326 routes: 5 member, 260 permission, 11 persona, 16 public, 11 signed-in, 23 super-admin.
 
 
 ## /academics
@@ -82,6 +82,15 @@ The route audit test fails when this file is out of date or a route declares no 
 | POST | `/auth/student/login` | public |  |
 | POST | `/auth/switch-school` | any signed-in account |  |
 | POST | `/auth/verify-email` | public |  |
+
+## /ballots
+
+| Method | Path | Who | School |
+|---|---|---|---|
+| GET | `/ballots` | any member of the school | yes |
+| GET | `/ballots/:id` | any member of the school | yes |
+| POST | `/ballots/:id` | any member of the school | yes |
+| POST | `/ballots/:id/verify` | any member of the school | yes |
 
 ## /campuses
 
@@ -225,6 +234,12 @@ The route audit test fails when this file is out of date or a route declares no 
 | POST | `/migration/imports/:id/validate` | `school-settings:manage` | yes |
 | GET | `/migration/imports/catalog` | `school-settings:view` | yes |
 | GET | `/migration/imports/templates/:entity` | `school-settings:view` | yes |
+
+## /news
+
+| Method | Path | Who | School |
+|---|---|---|---|
+| GET | `/news` | any member of the school | yes |
 
 ## /platform
 
@@ -421,3 +436,23 @@ The route audit test fails when this file is out of date or a route declares no 
 | PATCH | `/users/:id` | `user-management:update` | yes |
 | POST | `/users/:id/roles` | `user-management:manage` | yes |
 | DELETE | `/users/:id/roles/:roleKey` | `user-management:manage` | yes |
+
+## /voting
+
+| Method | Path | Who | School |
+|---|---|---|---|
+| POST | `/voting/electorate/preview` | `voting:create` | yes |
+| GET | `/voting/groups` | `voting:view` | yes |
+| POST | `/voting/groups` | `voting:manage` | yes |
+| DELETE | `/voting/groups/:id` | `voting:manage` | yes |
+| PATCH | `/voting/groups/:id` | `voting:manage` | yes |
+| PUT | `/voting/groups/:id/members` | `voting:manage` | yes |
+| GET | `/voting/people` | `voting:manage` | yes |
+| GET | `/voting/votes` | `voting:view` | yes |
+| POST | `/voting/votes` | `voting:create` | yes |
+| DELETE | `/voting/votes/:id` | `voting:create` | yes |
+| GET | `/voting/votes/:id` | `voting:view` | yes |
+| PATCH | `/voting/votes/:id` | `voting:create` | yes |
+| POST | `/voting/votes/:id/close` | `voting:create` | yes |
+| POST | `/voting/votes/:id/publish` | `voting:create` | yes |
+| POST | `/voting/votes/:id/publish-results` | `voting:create` | yes |

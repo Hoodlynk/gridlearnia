@@ -18,6 +18,7 @@ export const MODULES = [
   'medical',
   'communication',
   'reports-analytics',
+  'voting',
 ] as const;
 
 export const ACTIONS = [

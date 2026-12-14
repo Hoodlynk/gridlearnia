@@ -36,6 +36,7 @@ export const DEFAULT_ENABLED_MODULES: readonly Module[] = [
   'finance',
   'communication',
   'reports-analytics',
+  'voting',
 ];
 
 /** The full catalogue with each module's default on/off state at provisioning. */

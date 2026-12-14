@@ -95,6 +95,14 @@ model Tenant {
   reportCardRemarks     ReportCardRemark[]
   reportCardDeliveries  ReportCardDelivery[]
   onlineTests           OnlineTest[]
+  votes                 Vote[]
+  voteQuestions         VoteQuestion[]
+  voteChoices           VoteChoice[]
+  voteVoters            VoteVoter[]
+  voteBallots           VoteBallot[]
+  votingGroups          VotingGroup[]
+  votingGroupMembers    VotingGroupMember[]
+  schoolNews            SchoolNews[]
   testAttempts          TestAttempt[]
   examImages            ExamImage[]
   // Staff & teaching (Phase 4)
@@ -391,6 +399,8 @@ model User {
   // one school must never delete the person.
   tenant                  Tenant?                  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   memberships             Membership[]
+  voteRolls               VoteVoter[]
+  votingGroupMemberships  VotingGroupMember[]
   projects                Project[]
   userRoles               UserRole[]
   schoolRequests          SchoolRequest[]
@@ -2538,4 +2548,229 @@ model ImportRow {
   @@index([jobId, status])
   @@index([tenantId])
   @@map("import_rows")
+}
+
+// ── Voting ──────────────────────────────────────────────────────────────────
+// Elections, polls and board motions. Who voted (VoteVoter) and what was voted
+// (VoteBallot) are kept apart: in a secret vote a ballot carries no voter and
+// no time, so it cannot be traced back to the person who cast it.
+
+enum VoteKind {
+  ELECTION
+  POLL
+  MOTION
+}
+
+enum VoteResultsRelease {
+  // Voters see the running count once they have voted.
+  IMMEDIATE
+  AFTER_CLOSE
+  // Held until whoever runs the vote publishes them.
+  MANUAL
+}
+
+enum VoteMethod {
+  // Pick one.
+  SINGLE
+  // Pick up to maxChoices (several seats, or "choose all that apply").
+  MULTIPLE
+  // For, against or abstain.
+  YES_NO
+}
+
+enum VotePassRule {
+  // More for than against.
+  SIMPLE_MAJORITY
+  // At least two thirds of those voting for or against.
+  TWO_THIRDS
+}
+
+model Vote {
+  id                 String             @id @default(uuid()) @db.Uuid
+  tenantId           String             @db.Uuid
+  kind               VoteKind
+  title              String             @db.VarChar(150)
+  description        String?            @db.VarChar(2000)
+  // Secret: ballots carry no voter. Named: the record shows who voted what (board roll calls).
+  secret             Boolean            @default(true)
+  release            VoteResultsRelease @default(AFTER_CLOSE)
+  // Minimum share of eligible voters (percent) for the result to stand.
+  quorumPercent      Int?
+  // Who may vote on every question: [{ type: 'students' | 'guardians' | 'staff' | 'group', ... }].
+  electorate         Json
+  opensAt            DateTime
+  closesAt           DateTime
+  // Email staff and parents on the list when it is published and when results are out.
+  notify             Boolean            @default(true)
+  // Null while a draft. Publishing fixes the voter list and the questions.
+  publishedAt        DateTime?
+  // Set when closed early.
+  closedAt           DateTime?
+  resultsPublishedAt DateTime?
+  createdById        String?            @db.Uuid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  questions VoteQuestion[]
+  voters    VoteVoter[]
+  ballots   VoteBallot[]
+  news      SchoolNews[]
+
+  @@index([tenantId, opensAt])
+  @@map("votes")
+}
+
+// A position in an election ("Head girl"), a poll question, or a motion.
+model VoteQuestion {
+  id          String       @id @default(uuid()) @db.Uuid
+  tenantId    String       @db.Uuid
+  voteId      String       @db.Uuid
+  position    Int
+  title       String       @db.VarChar(200)
+  description String?      @db.VarChar(2000)
+  method      VoteMethod   @default(SINGLE)
+  // Seats to fill, or most options a voter may pick.
+  maxChoices  Int          @default(1)
+  passRule    VotePassRule @default(SIMPLE_MAJORITY)
+  // Narrows who votes on this question (a class rep is chosen by that class); null = the vote's list.
+  electorate  Json?
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vote    Vote         @relation(fields: [voteId], references: [id], onDelete: Cascade)
+  choices VoteChoice[]
+  ballots VoteBallot[]
+
+  @@index([voteId])
+  @@index([tenantId])
+  @@map("vote_questions")
+}
+
+// A candidate or an option.
+model VoteChoice {
+  id          String  @id @default(uuid()) @db.Uuid
+  tenantId    String  @db.Uuid
+  questionId  String  @db.Uuid
+  position    Int
+  label       String  @db.VarChar(150)
+  // A candidate's manifesto, or what the option means.
+  description String? @db.VarChar(2000)
+  // YES | NO | ABSTAIN on a motion; null otherwise.
+  code        String? @db.VarChar(10)
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  question VoteQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+  @@index([tenantId])
+  @@map("vote_choices")
+}
+
+// The voter list, fixed when the vote is published, and who has voted.
+model VoteVoter {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  voteId      String    @db.Uuid
+  userId      String    @db.Uuid
+  // student | guardian | staff | member: for turnout by group.
+  kind        String    @db.VarChar(20)
+  // "Grade 7 North", "Parents", "Staff", or the group's name.
+  groupLabel  String    @db.VarChar(150)
+  // The questions this person votes on.
+  questionIds String[]  @db.Uuid
+  votedAt     DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vote   Vote   @relation(fields: [voteId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([voteId, userId])
+  @@index([tenantId])
+  @@map("vote_voters")
+}
+
+// One answer to one question. No time is kept, and in a secret vote no voter:
+// the receipt (shown once to the voter) is the only way to find it again.
+model VoteBallot {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @db.Uuid
+  voteId     String   @db.Uuid
+  questionId String   @db.Uuid
+  choiceIds  String[] @db.Uuid
+  receipt    String   @db.VarChar(12)
+  // Only in a named vote.
+  voterId    String?  @db.Uuid
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vote     Vote         @relation(fields: [voteId], references: [id], onDelete: Cascade)
+  question VoteQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([voteId, questionId])
+  @@index([voteId, receipt])
+  @@index([tenantId])
+  @@map("vote_ballots")
+}
+
+// A board, committee or any named set of people who vote together.
+model VotingGroup {
+  id          String  @id @default(uuid()) @db.Uuid
+  tenantId    String  @db.Uuid
+  name        String  @db.VarChar(100)
+  description String? @db.VarChar(300)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  members VotingGroupMember[]
+
+  @@index([tenantId])
+  @@map("voting_groups")
+}
+
+model VotingGroupMember {
+  id       String  @id @default(uuid()) @db.Uuid
+  tenantId String  @db.Uuid
+  groupId  String  @db.Uuid
+  userId   String  @db.Uuid
+  // "Chair", "Treasurer", "Parents' representative".
+  title    String? @db.VarChar(100)
+
+  createdAt DateTime @default(now())
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  group  VotingGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([tenantId])
+  @@map("voting_group_members")
+}
+
+// School news, written by GridLearnia from what happens (a vote opens, results
+// are out) or by staff. A post tied to a vote is seen by that vote's voters.
+model SchoolNews {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  voteId      String?  @db.Uuid
+  // What produced it: "vote-open", "vote-reminder", "vote-turnout-50", "vote-results"...
+  kind        String   @db.VarChar(40)
+  title       String   @db.VarChar(200)
+  body        String   @db.VarChar(4000)
+  // Shown from this moment: a post can be written ahead ("Voting opens today").
+  publishedAt DateTime
+  createdById String?  @db.Uuid
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vote   Vote?  @relation(fields: [voteId], references: [id], onDelete: Cascade)
+
+  @@unique([voteId, kind])
+  @@index([tenantId, publishedAt])
+  @@map("school_news")
 }

@@ -9,6 +9,7 @@
  *   M   = manage (implies every action on the module)
  *   V   = view only
  *   FNA = full but no approve (separation of duties, e.g. Accountant)
+ *   VC  = view and add (staff hold their own polls; leaders run elections)
  */
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
@@ -38,6 +39,7 @@ const MODULES = [
   'medical',
   'communication',
   'reports-analytics',
+  'voting',
 ] as const;
 
 const ACTIONS = [
@@ -68,9 +70,10 @@ const DEFAULT_ENABLED_MODULES: ModuleName[] = [
   'finance',
   'communication',
   'reports-analytics',
+  'voting',
 ];
 
-type Grant = 'M' | 'V' | 'FNA';
+type Grant = 'M' | 'V' | 'FNA' | 'VC';
 type Matrix = Record<string, Partial<Record<ModuleName, Grant>>>;
 
 const FNA_ACTIONS = ['create', 'view', 'update', 'delete', 'export', 'print'];
@@ -121,6 +124,7 @@ const MATRIX: Matrix = {
     medical: 'V',
     communication: 'M',
     'reports-analytics': 'M',
+    voting: 'M',
   },
   PRINCIPAL: {
     'school-settings': 'V',
@@ -139,6 +143,7 @@ const MATRIX: Matrix = {
     medical: 'V',
     communication: 'M',
     'reports-analytics': 'M',
+    voting: 'M',
   },
   DEPUTY_PRINCIPAL: {
     admissions: 'M',
@@ -149,6 +154,7 @@ const MATRIX: Matrix = {
     'report-cards': 'V',
     communication: 'M',
     'reports-analytics': 'V',
+    voting: 'M',
   },
   BURSAR: {
     admissions: 'V',
@@ -158,6 +164,7 @@ const MATRIX: Matrix = {
     procurement: 'M',
     communication: 'V',
     'reports-analytics': 'M',
+    voting: 'VC',
   },
   ACCOUNTANT: {
     admissions: 'V',
@@ -167,6 +174,7 @@ const MATRIX: Matrix = {
     procurement: 'FNA',
     communication: 'V',
     'reports-analytics': 'M',
+    voting: 'VC',
   },
   HOD: {
     'student-records': 'V',
@@ -177,6 +185,7 @@ const MATRIX: Matrix = {
     homework: 'V',
     communication: 'V',
     'reports-analytics': 'V',
+    voting: 'VC',
   },
   TEACHER: {
     'student-records': 'V',
@@ -191,6 +200,7 @@ const MATRIX: Matrix = {
     medical: 'V',
     communication: 'M',
     'reports-analytics': 'V',
+    voting: 'VC',
   },
   CLASS_TEACHER: {
     'student-records': 'M',
@@ -205,23 +215,28 @@ const MATRIX: Matrix = {
     medical: 'V',
     communication: 'M',
     'reports-analytics': 'V',
+    voting: 'VC',
   },
   LIBRARIAN: {
     library: 'M',
+    voting: 'VC',
   },
   NURSE: {
     'student-records': 'V',
     hostel: 'V',
     medical: 'M',
+    voting: 'VC',
   },
   STOREKEEPER: {
     inventory: 'M',
     procurement: 'M',
     'reports-analytics': 'V',
+    voting: 'VC',
   },
   TRANSPORT_COORDINATOR: {
     transport: 'M',
     'reports-analytics': 'V',
+    voting: 'VC',
   },
   HOSTEL_WARDEN: {
     'student-records': 'V',
@@ -229,6 +244,7 @@ const MATRIX: Matrix = {
     hostel: 'M',
     medical: 'V',
     'reports-analytics': 'V',
+    voting: 'VC',
   },
   PARENT: {
     'student-records': 'V',
@@ -268,6 +284,8 @@ function grantToActions(grant: Grant): string[] {
       return ['view'];
     case 'FNA':
       return FNA_ACTIONS;
+    case 'VC':
+      return ['view', 'create'];
   }
 }
 

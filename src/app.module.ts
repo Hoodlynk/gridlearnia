@@ -39,6 +39,7 @@ import { SchoolRequestsModule } from './school-requests/school-requests.module';
 import { StorageModule } from './storage/storage.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { UsersModule } from './users/users.module';
+import { VotingModule } from './voting/voting.module';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { UsersModule } from './users/users.module';
     LearnModule,
     StaffModule,
     TimetableModule,
+    VotingModule,
     HealthModule,
   ],
   providers: [

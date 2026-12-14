@@ -87,6 +87,11 @@ export const MODULE_INFO: Record<Module, ModuleInfo> = {
     group: 'School',
     description: 'School-wide reports and exports',
   },
+  voting: {
+    label: 'Voting',
+    group: 'School',
+    description: 'Elections, polls and board votes; Add lets staff hold their own polls',
+  },
 };
 
 export const ACTION_LABELS: Record<Action, string> = {

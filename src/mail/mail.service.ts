@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { invitationTemplate } from './templates/invitation.template';
 import { timetableSwapTemplate } from './templates/timetable-swap.template';
 import { loginCodeTemplate } from './templates/login-code.template';
+import { voteNoticeTemplate } from './templates/vote-notice.template';
 import { reportCardTemplate } from './templates/report-card.template';
 import { resetPasswordTemplate } from './templates/reset-password.template';
 import {
@@ -253,6 +254,27 @@ export class MailService implements OnModuleInit {
       html,
       attachments: [{ filename: input.fileName, content: input.pdf, contentType: 'application/pdf' }],
     });
+  }
+
+  /**
+   * A vote opening or its results, to someone on the voter list. Awaited, so
+   * a caller sending to many people goes one at a time.
+   */
+  async sendVoteNotice(input: {
+    to: string;
+    firstName: string | null;
+    schoolName: string;
+    title: string;
+    body: string;
+    actionLabel: string;
+    /** Path in the app, from the root: "/portal/votes/<id>". */
+    path: string;
+  }): Promise<MailOutcome> {
+    const { subject, text, html } = voteNoticeTemplate({
+      ...input,
+      link: `${this.appUrl}${input.path}`,
+    });
+    return this.send({ to: input.to, subject, text, html });
   }
 
   /**

@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { AnswerSheetsController } from './answer-sheets.controller';
+import { AnswerSheetsService } from './answer-sheets.service';
 import { ExamImagesService } from './exam-images.service';
 import { ExamsController } from './exams.controller';
 import { OnlineTestsController } from './online-tests.controller';
@@ -15,7 +17,13 @@ import { SeriesService } from './series.service';
  *  them, print the paper and its marking scheme, and set it for classes.
  *  Exam series group assessments into one sitting for results analysis. */
 @Module({
-  controllers: [ExamsController, ResultsController, ReportCardsController, OnlineTestsController],
+  controllers: [
+    ExamsController,
+    ResultsController,
+    ReportCardsController,
+    OnlineTestsController,
+    AnswerSheetsController,
+  ],
   providers: [
     QuestionsService,
     PapersService,
@@ -24,6 +32,7 @@ import { SeriesService } from './series.service';
     QuestionScoresService,
     ReportCardsService,
     OnlineTestsService,
+    AnswerSheetsService,
   ],
   exports: [ReportCardsService, OnlineTestsService],
 })

@@ -3,7 +3,7 @@
 Generated from the route decorators by `npm run access-matrix`; do not edit by hand.
 The route audit test fails when this file is out of date or a route declares no access.
 
-303 routes: 242 permission, 11 persona, 16 public, 11 signed-in, 23 super-admin.
+306 routes: 245 permission, 11 persona, 16 public, 11 signed-in, 23 super-admin.
 
 
 ## /academics
@@ -100,6 +100,9 @@ The route audit test fails when this file is out of date or a route declares no 
 
 | Method | Path | Who | School |
 |---|---|---|---|
+| GET | `/exams/assessments/:id/answer-sheets/layout` | `exams:update` | yes |
+| GET | `/exams/assessments/:id/answer-sheets/pdf` | `exams:view` | yes |
+| POST | `/exams/assessments/:id/answer-sheets/scan` | `exams:update` | yes |
 | GET | `/exams/assessments/:id/question-scores` | `exams:view` | yes |
 | PUT | `/exams/assessments/:id/question-scores` | `exams:update` | yes |
 | GET | `/exams/comment-bank` | `report-cards:view` | yes |

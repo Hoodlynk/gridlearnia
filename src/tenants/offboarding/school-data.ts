@@ -34,6 +34,7 @@ const VIA_PARENT: Record<string, (tenantId: string) => Where> = {
   RolePermission: (tenantId) => ({ role: { tenantId } }),
   StudentGuardian: (tenantId) => ({ student: { tenantId } }),
   DepartmentSubject: (tenantId) => ({ department: { tenantId } }),
+  ExamPaperItem: (tenantId) => ({ paper: { tenantId } }),
 };
 
 /**

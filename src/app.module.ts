@@ -5,6 +5,7 @@ import { AcademicsModule } from './academics/academics.module';
 import { SisModule } from './sis/sis.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { AssessmentModule } from './assessment/assessment.module';
+import { ExamsModule } from './exams/exams.module';
 import { StaffModule } from './staff/staff.module';
 import { TimetableModule } from './timetable/timetable.module';
 import { AuditModule } from './audit/audit.module';
@@ -64,6 +65,7 @@ import { UsersModule } from './users/users.module';
     SisModule,
     AttendanceModule,
     AssessmentModule,
+    ExamsModule,
     StaffModule,
     TimetableModule,
     HealthModule,

@@ -38,6 +38,7 @@ const CHILD_PARENT: Record<string, { fk: string; parent: string }> = {
   student_guardians: { fk: 'studentId', parent: 'students' },
   department_subjects: { fk: 'departmentId', parent: 'departments' },
   school_request_documents: { fk: 'schoolRequestId', parent: 'school_requests' },
+  exam_paper_items: { fk: 'paperId', parent: 'exam_papers' },
 };
 
 const USER_OWNED = new Set([

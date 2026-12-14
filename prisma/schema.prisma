@@ -87,6 +87,9 @@ model Tenant {
   attendanceRecords     AttendanceRecord[]
   assessments           Assessment[]
   assessmentScores      AssessmentScore[]
+  questions             Question[]
+  examPapers            ExamPaper[]
+  examImages            ExamImage[]
   // Staff & teaching (Phase 4)
   staff                 Staff[]
   departments           Department[]
@@ -765,6 +768,8 @@ model Subject {
   tenant              Tenant?              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   curriculum          Curriculum           @relation(fields: [curriculumId], references: [id], onDelete: Cascade)
   assessments         Assessment[]
+  questions           Question[]
+  examPapers          ExamPaper[]
   departmentLinks     DepartmentSubject[]
   teachingAssignments TeachingAssignment[]
   timetableEntries    TimetableEntry[]
@@ -918,6 +923,8 @@ model Grade {
   section       Section        @relation(fields: [sectionId], references: [id], onDelete: Cascade)
   classes       Class[]
   feeStructures FeeStructure[]
+  questions     Question[]
+  examPapers    ExamPaper[]
 
   @@index([tenantId])
   @@index([sectionId])
@@ -1173,10 +1180,12 @@ model Assessment {
   subjectId      String @db.Uuid
   academicYearId String @db.Uuid
 
-  termId   String?   @db.Uuid
-  name     String    @db.VarChar(100) // "Mid-Term", "CAT 1"
-  maxScore Decimal   @default(100) @db.Decimal(6, 2)
-  date     DateTime? @db.Date
+  termId      String?   @db.Uuid
+  // The paper this assessment was set from, when it was built in GridLearnia.
+  examPaperId String?   @db.Uuid
+  name        String    @db.VarChar(100) // "Mid-Term", "CAT 1"
+  maxScore    Decimal   @default(100) @db.Decimal(6, 2)
+  date        DateTime? @db.Date
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -1187,13 +1196,137 @@ model Assessment {
   subject      Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   academicYear AcademicYear      @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
   term         AcademicTerm?     @relation(fields: [termId], references: [id], onDelete: SetNull)
+  examPaper    ExamPaper?        @relation(fields: [examPaperId], references: [id], onDelete: SetNull)
   scores       AssessmentScore[]
 
   @@index([tenantId])
   @@index([classId])
   @@index([subjectId])
   @@index([academicYearId])
+  @@index([examPaperId])
   @@map("assessments")
+}
+
+// ============================================
+// QUESTION BANK & EXAM PAPERS
+// ============================================
+// Teachers write questions once, per subject and level, and build papers from
+// them. A paper is printed as a PDF (question paper, marking scheme, shuffled
+// versions) and becomes an Assessment for each class that sits it.
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  SHORT_ANSWER
+  FILL_BLANK
+  STRUCTURED
+  ESSAY
+  MATCHING
+}
+
+enum QuestionDifficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum ExamPaperStatus {
+  DRAFT
+  READY
+}
+
+model Question {
+  id          String             @id @default(uuid()) @db.Uuid
+  tenantId    String             @db.Uuid
+  subjectId   String             @db.Uuid
+  gradeId     String?            @db.Uuid // the level it is written for
+  topic       String?            @db.VarChar(150) // topic or CBC strand
+  subTopic    String?            @db.VarChar(150) // sub-topic or sub-strand
+  type        QuestionType
+  difficulty  QuestionDifficulty @default(MEDIUM)
+  marks       Decimal            @db.Decimal(6, 2)
+  // The question itself, shaped by `type` (see src/exams/question-content.ts):
+  // stem, options, parts, pairs, the expected answer and marking points.
+  content     Json
+  // Plain text of the content, for search.
+  searchText  String             @db.Text
+  createdById String?            @db.Uuid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  grade   Grade?          @relation(fields: [gradeId], references: [id], onDelete: SetNull)
+  uses    ExamPaperItem[]
+
+  @@index([tenantId, subjectId])
+  @@index([gradeId])
+  @@map("questions")
+}
+
+// A diagram or picture used in a question.
+model ExamImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  key       String   @db.VarChar(500)
+  mimeType  String   @db.VarChar(50)
+  bytes     Int
+  width     Int
+  height    Int
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("exam_images")
+}
+
+model ExamPaper {
+  id              String          @id @default(uuid()) @db.Uuid
+  tenantId        String          @db.Uuid
+  subjectId       String          @db.Uuid
+  gradeId         String?         @db.Uuid
+  title           String          @db.VarChar(150) // "End of Term 1 Examination"
+  paperCode       String?         @db.VarChar(30) // "121/1"
+  durationMinutes Int?
+  instructions    String?         @db.Text // one per line
+  // Ordered sections: [{ id, title, instructions }]. Items name their section.
+  sections        Json            @default("[]")
+  status          ExamPaperStatus @default(DRAFT)
+  createdById     String?         @db.Uuid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subject     Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  grade       Grade?          @relation(fields: [gradeId], references: [id], onDelete: SetNull)
+  items       ExamPaperItem[]
+  assessments Assessment[]
+
+  @@index([tenantId])
+  @@index([subjectId])
+  @@map("exam_papers")
+}
+
+model ExamPaperItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  paperId    String   @db.Uuid
+  questionId String   @db.Uuid
+  sectionId  String   @db.VarChar(40)
+  position   Int
+  // Overrides the question's own marks on this paper, when set.
+  marks      Decimal? @db.Decimal(6, 2)
+
+  paper    ExamPaper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  question Question  @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([paperId, questionId])
+  @@index([questionId])
+  @@map("exam_paper_items")
 }
 
 model AssessmentScore {

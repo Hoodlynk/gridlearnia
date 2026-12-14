@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   BadRequestException,
   Body,
   Controller,
@@ -29,6 +30,7 @@ import { SaveDraftDto } from './dto/save-draft.dto';
 import { DOCUMENT_MIME_TYPES } from './dto/school-request-document.dto';
 import { SchoolRequestsService } from './school-requests.service';
 import { SignedIn } from '../rbac/decorators/access.decorator';
+import { isStudentEmail } from '../common/student-account';
 
 /** User-facing: any authenticated platform user (no tenant required). */
 @ApiTags('school-requests')
@@ -42,6 +44,7 @@ export class SchoolRequestsController {
   @ApiOperation({ summary: 'Apply to create a school (requires no current school)' })
   @SignedIn()
   create(@CurrentUser() user: SafeUser, @Body() dto: CreateSchoolRequestDto) {
+    refuseStudents(user);
     return this.schoolRequestsService.create(user.id, dto);
   }
 
@@ -54,6 +57,7 @@ export class SchoolRequestsController {
   })
   @SignedIn()
   saveDraft(@CurrentUser() user: SafeUser, @Body() dto: SaveDraftDto) {
+    refuseStudents(user);
     return this.schoolRequestsService.saveDraft(user.id, dto);
   }
 
@@ -63,6 +67,7 @@ export class SchoolRequestsController {
   @ApiOperation({ summary: 'Submit my draft application for review' })
   @SignedIn()
   submitDraft(@CurrentUser() user: SafeUser) {
+    refuseStudents(user);
     return this.schoolRequestsService.submitDraft(user.id);
   }
 
@@ -79,6 +84,7 @@ export class SchoolRequestsController {
     @CurrentUser() user: SafeUser,
     @Req() req: FastifyRequest,
   ) {
+    refuseStudents(user);
     const file = await firstFile(req);
     if (!file) {
       throw new BadRequestException('Attach the document in the "file" field');
@@ -130,5 +136,12 @@ export class SchoolRequestsController {
   @SignedIn()
   availability(@Query() query: AvailabilityQueryDto) {
     return this.schoolRequestsService.availability(query.subdomain, query.name);
+  }
+}
+
+/** Student logins belong to a school already; they cannot ask to set one up. */
+function refuseStudents(user: SafeUser): void {
+  if (isStudentEmail(user.email)) {
+    throw new ForbiddenException('Student accounts cannot register a school');
   }
 }

@@ -23,6 +23,7 @@ import {
   UNASSIGNABLE_ROLE_KEYS,
 } from './rbac.constants';
 import { StepUpService } from './step-up.service';
+import { mergeTenantSettings } from '../tenants/tenant-settings';
 
 /** How often a school should look over who has access. */
 const REVIEW_EVERY_DAYS = 90;
@@ -432,20 +433,9 @@ export class RolesService {
 
   /** Record that someone looked over everyone's access today. */
   async completeReview(tenantId: string, actorId: string) {
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { settings: true },
-    });
-    const all = (tenant?.settings as Record<string, unknown> | null) ?? {};
     const completedAt = new Date().toISOString();
-    await this.prisma.tenant.update({
-      where: { id: tenantId },
-      data: {
-        settings: {
-          ...all,
-          accessReview: { completedAt, by: actorId },
-        } as unknown as Prisma.InputJsonValue,
-      },
+    await mergeTenantSettings(this.prisma, tenantId, {
+      accessReview: { completedAt, by: actorId },
     });
     const { rows } = await this.review(tenantId);
     void this.audit.record({

@@ -3,7 +3,7 @@
 Generated from the route decorators by `npm run access-matrix`; do not edit by hand.
 The route audit test fails when this file is out of date or a route declares no access.
 
-282 routes: 229 permission, 4 persona, 15 public, 11 signed-in, 23 super-admin.
+303 routes: 242 permission, 11 persona, 16 public, 11 signed-in, 23 super-admin.
 
 
 ## /academics
@@ -79,6 +79,7 @@ The route audit test fails when this file is out of date or a route declares no 
 | POST | `/auth/register` | public |  |
 | POST | `/auth/resend-verification` | any signed-in account |  |
 | POST | `/auth/reset-password` | public |  |
+| POST | `/auth/student/login` | public |  |
 | POST | `/auth/switch-school` | any signed-in account |  |
 | POST | `/auth/verify-email` | public |  |
 
@@ -108,6 +109,16 @@ The route audit test fails when this file is out of date or a route declares no 
 | POST | `/exams/comment-bank/suggested` | `report-cards:update` | yes |
 | POST | `/exams/images` | `exams:create` | yes |
 | GET | `/exams/images/urls` | `exams:view` | yes |
+| GET | `/exams/online-tests` | `exams:view` | yes |
+| POST | `/exams/online-tests` | `exams:create` | yes |
+| DELETE | `/exams/online-tests/:id` | `exams:delete` | yes |
+| GET | `/exams/online-tests/:id` | `exams:view` | yes |
+| PATCH | `/exams/online-tests/:id` | `exams:update` | yes |
+| GET | `/exams/online-tests/:id/attempts/:attemptId` | `exams:view` | yes |
+| POST | `/exams/online-tests/:id/attempts/:attemptId/extend` | `exams:update` | yes |
+| PUT | `/exams/online-tests/:id/attempts/:attemptId/marks` | `exams:update` | yes |
+| DELETE | `/exams/online-tests/:id/release` | `exams:update` | yes |
+| POST | `/exams/online-tests/:id/release` | `exams:update` | yes |
 | GET | `/exams/papers` | `exams:view` | yes |
 | POST | `/exams/papers` | `exams:create` | yes |
 | DELETE | `/exams/papers/:id` | `exams:delete` | yes |
@@ -184,6 +195,18 @@ The route audit test fails when this file is out of date or a route declares no 
 | DELETE | `/invitations/:id` | `user-management:manage` | yes |
 | POST | `/invitations/accept` | any signed-in account |  |
 | POST | `/invitations/guardians/:guardianId` | `student-records:update` | yes |
+
+## /learn
+
+| Method | Path | Who | School |
+|---|---|---|---|
+| GET | `/learn/me` | persona: student | yes |
+| GET | `/learn/tests` | persona: student | yes |
+| PUT | `/learn/tests/:id/answers` | persona: student | yes |
+| GET | `/learn/tests/:id/paper` | persona: student | yes |
+| GET | `/learn/tests/:id/result` | persona: student | yes |
+| POST | `/learn/tests/:id/start` | persona: student | yes |
+| POST | `/learn/tests/:id/submit` | persona: student | yes |
 
 ## /migration
 
@@ -279,6 +302,7 @@ The route audit test fails when this file is out of date or a route declares no 
 | GET | `/sis/admission-numbers` | `student-records:view` | yes |
 | GET | `/sis/admission-numbers/settings` | `school-settings:view` | yes |
 | PATCH | `/sis/admission-numbers/settings` | `school-settings:update` | yes |
+| POST | `/sis/classes/:classId/student-logins` | `student-records:update` | yes |
 | GET | `/sis/enrollments` | `admissions:view` | yes |
 | POST | `/sis/enrollments` | `admissions:create` | yes |
 | DELETE | `/sis/enrollments/:id` | `admissions:delete` | yes |
@@ -295,6 +319,8 @@ The route audit test fails when this file is out of date or a route declares no 
 | POST | `/sis/students/:id/guardians` | `student-records:update` | yes |
 | DELETE | `/sis/students/:id/guardians/:guardianId` | `student-records:update` | yes |
 | POST | `/sis/students/:id/guardians/new` | `student-records:update` | yes |
+| DELETE | `/sis/students/:id/login` | `student-records:update` | yes |
+| POST | `/sis/students/:id/login` | `student-records:update` | yes |
 | GET | `/sis/students/export` | `student-records:export` | yes |
 
 ## /staff

@@ -19,6 +19,7 @@ import {
   type EmailProvider,
   type EmailProviderName,
 } from './providers/types';
+import { isUndeliverable } from '../common/student-account';
 
 interface MailMessage {
   to: string;
@@ -259,6 +260,10 @@ export class MailService implements OnModuleInit {
    * Never throws — a total email outage must not fail the calling request.
    */
   private async send(message: MailMessage): Promise<MailOutcome> {
+    // Student accounts have placeholder addresses that cannot receive mail.
+    if (isUndeliverable(message.to)) {
+      return { sent: false, error: 'This account has no email address' };
+    }
     const candidates = this.candidates;
 
     if (candidates.length === 0) {

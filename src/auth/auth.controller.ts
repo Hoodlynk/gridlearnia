@@ -21,7 +21,7 @@ import { SafeUser } from '../common/types';
 import { RbacService } from '../rbac/rbac.service';
 import { AuthService } from './auth.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
-import { LoginDto } from './dto/login.dto';
+import { LoginDto, StudentLoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { SwitchSchoolDto } from './dto/switch-school.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -62,6 +62,18 @@ export class AuthController {
   login(@Body() dto: LoginDto, @Req() request: FastifyRequest) {
     // request.ip resolves X-Forwarded-For (trustProxy) → real client IP
     return this.authService.login(dto, request.ip);
+  }
+
+  @Public()
+  // A whole computer lab signs in from one address at the start of a lesson,
+  // so the per-IP bucket is wide; each account has its own failure budget
+  // and lockout in the service.
+  @RateLimit(perMinute(60))
+  @Post('student/login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Student login with school code, admission number and password' })
+  studentLogin(@Body() dto: StudentLoginDto, @Req() request: FastifyRequest) {
+    return this.authService.studentLogin(dto, request.ip);
   }
 
   @Public()

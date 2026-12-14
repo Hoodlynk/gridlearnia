@@ -33,6 +33,7 @@ import {
 } from './report-cards';
 import { schemeTraits } from './results-analysis';
 import { SeriesService } from './series.service';
+import { mergeTenantSettings } from '../tenants/tenant-settings';
 
 export interface ReportCardSettings {
   principalName: string | null;
@@ -80,11 +81,6 @@ export class ReportCardsService {
   }
 
   async updateSettings(tenantId: string, dto: ReportCardSettingsDto) {
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { settings: true },
-    });
-    const all = (tenant?.settings as Record<string, unknown> | null) ?? {};
     const current = await this.settings(tenantId);
     const next: ReportCardSettings = {
       principalName:
@@ -92,10 +88,7 @@ export class ReportCardsService {
       showFeeBalance: dto.showFeeBalance ?? current.showFeeBalance,
       note: dto.note !== undefined ? dto.note?.trim() || null : current.note,
     };
-    await this.prisma.tenant.update({
-      where: { id: tenantId },
-      data: { settings: { ...all, reportCards: next } as unknown as Prisma.InputJsonValue },
-    });
+    await mergeTenantSettings(this.prisma, tenantId, { reportCards: next });
     return next;
   }
 

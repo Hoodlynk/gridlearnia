@@ -12,6 +12,7 @@ import { QuotaService } from '../quotas/quota.service';
 import { PlatformUpdateTenantDto } from './dto/platform-update-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { isCurrency, isTimeZone } from '../common/locale';
+import { MANAGED_SETTINGS_KEYS, mergeTenantSettings } from './tenant-settings';
 
 const platformTenantSelect = {
   id: true,
@@ -202,26 +203,41 @@ export class TenantsService {
       throw new BadRequestException(`"${dto.timezone}" is not a time zone`);
     }
 
-    return this.prisma.tenant.update({
-      where: { id: tenantId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name, nameKey } : {}),
-        ...(dto.country !== undefined ? { country: dto.country } : {}),
-        ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
-        ...(dto.timezone !== undefined ? { timezone: dto.timezone } : {}),
-        ...(dto.settings !== undefined
-          ? { settings: dto.settings as Prisma.InputJsonValue }
-          : {}),
-      },
-      select: {
-        id: true,
-        name: true,
-        subdomain: true,
-        tier: true,
-        status: true,
-        settings: true,
-        updatedAt: true,
-      },
-    });
+    if (dto.settings !== undefined) {
+      const managed = MANAGED_SETTINGS_KEYS.filter((key) => key in dto.settings!);
+      if (managed.length > 0) {
+        throw new BadRequestException(
+          `${managed.join(', ')} ${managed.length === 1 ? 'has' : 'have'} its own settings page and cannot be changed here`,
+        );
+      }
+    }
+
+    const select = {
+      id: true,
+      name: true,
+      subdomain: true,
+      tier: true,
+      status: true,
+      country: true,
+      currency: true,
+      timezone: true,
+      settings: true,
+      updatedAt: true,
+    } satisfies Prisma.TenantSelect;
+
+    const columns = {
+      ...(dto.name !== undefined ? { name: dto.name, nameKey } : {}),
+      ...(dto.country !== undefined ? { country: dto.country } : {}),
+      ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
+      ...(dto.timezone !== undefined ? { timezone: dto.timezone } : {}),
+    };
+    if (Object.keys(columns).length > 0) {
+      await this.prisma.tenant.update({ where: { id: tenantId }, data: columns });
+    }
+    // Settings are merged key by key: sending one key never wipes the others.
+    if (dto.settings !== undefined) {
+      await mergeTenantSettings(this.prisma, tenantId, dto.settings);
+    }
+    return this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select });
   }
 }

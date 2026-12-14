@@ -18,7 +18,8 @@ import { DbScopes } from '../prisma/db-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { TokenBucketStore } from '../rate-limit/token-bucket.store';
 import { RbacService } from '../rbac/rbac.service';
-import { LoginDto } from './dto/login.dto';
+import { LoginDto, StudentLoginDto } from './dto/login.dto';
+import { isStudentEmail } from '../common/student-account';
 import { RegisterDto } from './dto/register.dto';
 import { assertAcceptablePassword, BCRYPT_ROUNDS } from './password-policy';
 import { SessionFamily, TokenService, TwoFactorPortal } from './token.service';
@@ -56,6 +57,9 @@ const HOUR_MS = 60 * 60 * 1000;
 // One message for every credential failure, including unknown and locked
 // accounts, so the response never reveals whether an email is registered.
 const INVALID_CREDENTIALS = 'Invalid email or password';
+const INVALID_STUDENT_CREDENTIALS = 'That school code, admission number and password do not match';
+/** Students share computers and type slowly: lock after 10 wrong passwords in a row. */
+const STUDENT_LOCK_THRESHOLD = 10;
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -241,7 +245,7 @@ export class AuthService implements OnModuleInit {
       where: { email, deletedAt: null },
     });
 
-    if (user) {
+    if (user && !isStudentEmail(user.email)) {
       // Fire-and-forget: the response must not vary with delivery outcome.
       void this.issueAndSendPasswordReset(user.id, user.email);
     }
@@ -375,9 +379,11 @@ export class AuthService implements OnModuleInit {
     }
     const recordFailure = () => this.buckets.consume(pairKey, PAIR_FAILURES, refill, 1);
 
-    const user = await this.prisma.user.findFirst({
+    const found = await this.prisma.user.findFirst({
       where: { email: dto.email, deletedAt: null },
     });
+    // Student accounts sign in with their school and admission number only.
+    const user = found && !isStudentEmail(found.email) ? found : null;
 
     if (!user || (user.lockedUntil && user.lockedUntil > new Date())) {
       await bcrypt.compare(dto.password, this.dummyHash);
@@ -421,6 +427,92 @@ export class AuthService implements OnModuleInit {
     // Platform grants only: decides which console (school / admin) may be used.
     const { roles } = await this.rbacService.getAccess(user.id, null);
     return { user, roles };
+  }
+
+  /**
+   * Student sign-in: school code + admission number + the password the school
+   * handed out. No emailed code (students have no email); the school can
+   * reset the password at any time. Every failure gives the same answer.
+   */
+  async studentLogin(dto: StudentLoginDto, ip?: string): Promise<AuthResponse> {
+    const school = dto.school.trim().toLowerCase();
+    const admission = dto.admissionNumber.trim();
+    const pairKey = `student-login-fail:${school}:${admission.toLowerCase()}:${ip ?? 'unknown'}`;
+    const refill = PAIR_FAILURES / PAIR_WINDOW_SECONDS;
+    const budget = await this.buckets.consume(pairKey, PAIR_FAILURES, refill, 0);
+    if (budget.remaining < 1) {
+      throw new HttpException(
+        'Too many sign-in attempts. Wait a few minutes, or ask your teacher for a new password.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const refuse = async (): Promise<never> => {
+      await this.buckets.consume(pairKey, PAIR_FAILURES, refill, 1);
+      throw new UnauthorizedException(INVALID_STUDENT_CREDENTIALS);
+    };
+
+    const found = await DbScopes.asPlatform('student login', async () => {
+      const tenant = await this.prisma.tenant.findFirst({
+        where: { subdomain: school, deletedAt: null },
+      });
+      if (!tenant || isTenantBlocked(tenant)) return null;
+      const student = await this.prisma.student.findFirst({
+        where: {
+          tenantId: tenant.id,
+          deletedAt: null,
+          admissionNumber: { equals: admission, mode: 'insensitive' },
+          userId: { not: null },
+        },
+        select: { user: true },
+      });
+      return student?.user ? { tenant, user: student.user } : null;
+    });
+
+    const user = found?.user;
+    if (!found || !user || user.deletedAt || !isStudentEmail(user.email)) {
+      await bcrypt.compare(dto.password, this.dummyHash);
+      return refuse();
+    }
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      await bcrypt.compare(dto.password, this.dummyHash);
+      return refuse();
+    }
+    if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
+      // Lock the account after repeated failures; no email to send.
+      const updated = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: { increment: 1 } },
+        select: { failedLoginAttempts: true },
+      });
+      if (updated.failedLoginAttempts >= STUDENT_LOCK_THRESHOLD) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { lockedUntil: new Date(Date.now() + LOCK_DURATION_MS), failedLoginAttempts: 0 },
+        });
+        this.logger.warn(`Student account locked for ${LOCK_MINUTES}m: user=${user.id}`);
+      }
+      return refuse();
+    }
+    if (!user.isActive) {
+      throw new UnauthorizedException('Your login has been turned off. Ask your teacher.');
+    }
+    const usable = await this.usableSchools(user.id);
+    const tenant = usable.find((t) => t.id === found.tenant.id);
+    if (!tenant) throw new UnauthorizedException(INVALID_STUDENT_CREDENTIALS);
+
+    void this.prisma.user
+      .update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null, lastLoginAt: new Date(), lastLoginIp: ip ?? null },
+      })
+      .catch((error) =>
+        this.logger.error(
+          `Failed to record student login for user=${user.id}`,
+          error instanceof Error ? error.stack : String(error),
+        ),
+      );
+    this.logger.log(`Student logged in: user=${user.id} (${tenant.subdomain}) ip=${ip ?? 'unknown'}`);
+    return this.buildAuthResponse(user, tenant, undefined, usable);
   }
 
   /** Account-wide failure counter; locks and notifies at the threshold. */

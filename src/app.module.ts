@@ -8,6 +8,7 @@ import { AssessmentModule } from './assessment/assessment.module';
 import { DashboardsModule } from './dashboards/dashboards.module';
 import { ExamsModule } from './exams/exams.module';
 import { PortalModule } from './portal/portal.module';
+import { LearnModule } from './learn/learn.module';
 import { StaffModule } from './staff/staff.module';
 import { TimetableModule } from './timetable/timetable.module';
 import { AuditModule } from './audit/audit.module';
@@ -70,6 +71,7 @@ import { UsersModule } from './users/users.module';
     ExamsModule,
     DashboardsModule,
     PortalModule,
+    LearnModule,
     StaffModule,
     TimetableModule,
     HealthModule,

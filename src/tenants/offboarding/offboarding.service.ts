@@ -216,6 +216,10 @@ export class OffboardingService {
         },
         select: { id: true },
       });
+      // A question can't be deleted while a paper uses it (RESTRICT, so the
+      // bank never loses a question out from under a paper). Both go with the
+      // school, but the cascade may reach questions first: clear the links.
+      await tx.examPaperItem.deleteMany({ where: { paper: { tenantId } } });
       await tx.tenant.delete({ where: { id: tenantId } });
       // Rows whose tenantId has no foreign key (custom roles, and anything
       // hanging off them) don't cascade: sweep them, children first. Audit

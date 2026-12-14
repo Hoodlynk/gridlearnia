@@ -109,7 +109,19 @@ export class StudentsService {
     if (!student) {
       throw new NotFoundException('Student not found');
     }
-    return student;
+    // Whether the student can sign in to the student area here.
+    const membership = student.userId
+      ? await this.prisma.membership.findUnique({
+          where: { userId_tenantId: { userId: student.userId, tenantId } },
+          select: { isActive: true, removedAt: true },
+        })
+      : null;
+    return {
+      ...student,
+      login: student.userId
+        ? { active: !!membership?.isActive && !membership.removedAt }
+        : null,
+    };
   }
 
   async create(tenantId: string, dto: CreateStudentDto) {

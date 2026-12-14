@@ -15,6 +15,9 @@ import bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
 
+/** Mirrors TEACHING_SCOPE_ROLE_KEYS in src/rbac/rbac.constants.ts. */
+const TEACHING_SCOPE_ROLE_KEYS = ['TEACHER', 'CLASS_TEACHER', 'HOD'];
+
 const MODULES = [
   'school-settings',
   'user-management',
@@ -309,11 +312,15 @@ async function seedRbac() {
 
   console.log('🔐 Seeding system roles + access matrix...');
   for (const { key, name } of ROLES) {
+    // Teaching roles write only to the classes and subjects their holder teaches.
+    const scope = TEACHING_SCOPE_ROLE_KEYS.includes(key) ? 'TEACHING' : 'SCHOOL';
     let role = await prisma.role.findFirst({ where: { key, tenantId: null } });
     if (!role) {
       role = await prisma.role.create({
-        data: { key, name, isSystem: true, tenantId: null },
+        data: { key, name, isSystem: true, tenantId: null, scope },
       });
+    } else if (role.scope !== scope) {
+      role = await prisma.role.update({ where: { id: role.id }, data: { scope } });
     }
     const roleId = role.id;
 

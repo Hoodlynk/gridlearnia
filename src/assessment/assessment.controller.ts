@@ -13,6 +13,9 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Tenant } from '@prisma/client';
 import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { SafeUser } from '../common/types';
+import { TeachingScopeService } from '../rbac/teaching-scope.service';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
 import { AssessmentService } from './assessment.service';
@@ -27,7 +30,10 @@ import {
 @RequireTenant()
 @Controller('assessment')
 export class AssessmentController {
-  constructor(private readonly service: AssessmentService) {}
+  constructor(
+    private readonly service: AssessmentService,
+    private readonly scope: TeachingScopeService,
+  ) {}
 
   // ── Assessments (exams/tests) — gated by `exams` ──────────────────────────
   @Get('assessments')
@@ -58,28 +64,37 @@ export class AssessmentController {
   @Post('assessments')
   @RequirePermissions('exams:create')
   @ApiOperation({ summary: 'Create an assessment for a class + subject' })
-  create(@CurrentTenant() tenant: Tenant, @Body() dto: CreateAssessmentDto) {
+  async create(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Body() dto: CreateAssessmentDto,
+  ) {
+    await this.scope.assertSubject(tenant.id, user.id, dto.classId, dto.subjectId);
     return this.service.create(tenant.id, dto);
   }
 
   @Patch('assessments/:id')
   @RequirePermissions('exams:update')
   @ApiOperation({ summary: 'Update an assessment' })
-  update(
+  async update(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateAssessmentDto,
   ) {
+    await this.scope.assertAssessment(tenant.id, user.id, id);
     return this.service.update(tenant.id, id, dto);
   }
 
   @Delete('assessments/:id')
   @RequirePermissions('exams:delete')
   @ApiOperation({ summary: 'Delete an assessment' })
-  remove(
+  async remove(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
+    await this.scope.assertAssessment(tenant.id, user.id, id);
     return this.service.remove(tenant.id, id);
   }
 
@@ -96,11 +111,13 @@ export class AssessmentController {
   @Put('assessments/:id/scores')
   @RequirePermissions('exams:update')
   @ApiOperation({ summary: 'Enter/replace scores for an assessment' })
-  saveScores(
+  async saveScores(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SaveScoresDto,
   ) {
+    await this.scope.assertAssessment(tenant.id, user.id, id);
     return this.service.saveScores(tenant.id, id, dto);
   }
 

@@ -97,6 +97,15 @@ export class MailgunProvider implements EmailProvider {
           subject: message.subject,
           text: message.text,
           ...(message.html ? { html: message.html } : {}),
+          ...(message.attachments?.length
+            ? {
+                attachment: message.attachments.map((a) => ({
+                  filename: a.filename,
+                  data: a.content,
+                  contentType: a.contentType,
+                })),
+              }
+            : {}),
         },
       );
       if (!result.id) {

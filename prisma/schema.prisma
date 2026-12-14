@@ -91,6 +91,11 @@ model Tenant {
   examPapers            ExamPaper[]
   examSeries            ExamSeries[]
   questionScores        QuestionScore[]
+  commentBankEntries    CommentBankEntry[]
+  reportCardRemarks     ReportCardRemark[]
+  reportCardDeliveries  ReportCardDelivery[]
+  onlineTests           OnlineTest[]
+  testAttempts          TestAttempt[]
   examImages            ExamImage[]
   // Staff & teaching (Phase 4)
   staff                 Staff[]
@@ -625,17 +630,22 @@ model Invitation {
 
   // When an invite is sent *for* a staff profile, accepting it links the new
   // account back to that Staff row (Staff.userId) — see docs/STAFF-TEACHING.md.
-  staffId String? @db.Uuid
+  staffId    String? @db.Uuid
+  // A guardian invite: accepting links the account to this Guardian row and
+  // grants no role (the parent portal works from the guardian link).
+  guardianId String? @db.Uuid
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  staff  Staff? @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  staff    Staff?    @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  guardian Guardian? @relation(fields: [guardianId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
   @@index([email])
   @@index([staffId])
+  @@index([guardianId])
   @@map("invitations")
 }
 
@@ -658,6 +668,19 @@ model Role {
   name     String  @db.VarChar(100)
   isSystem Boolean @default(false)
 
+  // SCHOOL: grants reach the whole school. TEACHING: writes in exams, report
+  // cards and attendance reach only the holder's own classes and subjects.
+  scope       RoleScope @default(SCHOOL)
+  description String?   @db.VarChar(200)
+  // A school's own role records the system role it started from.
+  basedOn     String?   @db.VarChar(50)
+  // Bumped on every permission change, so the audit trail can name versions.
+  version     Int       @default(1)
+  // Archived roles grant nothing and cannot be assigned; holders keep the row
+  // so the change is reversible.
+  archivedAt  DateTime?
+  createdById String?   @db.Uuid
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -670,6 +693,11 @@ model Role {
   @@unique([tenantId, key])
   @@index([tenantId])
   @@map("roles")
+}
+
+enum RoleScope {
+  SCHOOL
+  TEACHING
 }
 
 model Permission {
@@ -1070,9 +1098,10 @@ model Guardian {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user     User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
-  students StudentGuardian[]
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  students    StudentGuardian[]
+  invitations Invitation[]
 
   // One profile per person per school (the same person may be in two schools).
   @@unique([tenantId, userId])
@@ -1117,14 +1146,17 @@ model Enrollment {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  student           Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  class             Class              @relation(fields: [classId], references: [id], onDelete: Cascade)
-  academicYear      AcademicYear       @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
-  campus            Campus             @relation(fields: [campusId], references: [id], onDelete: Cascade)
+  tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student           Student              @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class             Class                @relation(fields: [classId], references: [id], onDelete: Cascade)
+  academicYear      AcademicYear         @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  campus            Campus               @relation(fields: [campusId], references: [id], onDelete: Cascade)
   attendanceRecords AttendanceRecord[]
   scores            AssessmentScore[]
   questionScores    QuestionScore[]
+  reportCardRemarks ReportCardRemark[]
+  reportDeliveries  ReportCardDelivery[]
+  testAttempts      TestAttempt[]
 
   @@unique([studentId, academicYearId])
   @@index([tenantId])
@@ -1185,14 +1217,16 @@ model Assessment {
   subjectId      String @db.Uuid
   academicYearId String @db.Uuid
 
-  termId      String?   @db.Uuid
+  termId       String?   @db.Uuid
   // The paper this assessment was set from, when it was built in GridLearnia.
-  examPaperId String?   @db.Uuid
+  examPaperId  String?   @db.Uuid
   // The exam sitting it belongs to ("End of Term 2 2026"), for results analysis.
-  seriesId    String?   @db.Uuid
-  name        String    @db.VarChar(100) // "Mid-Term", "CAT 1"
-  maxScore    Decimal   @default(100) @db.Decimal(6, 2)
-  date        DateTime? @db.Date
+  seriesId     String?   @db.Uuid
+  // Set when the class sits it online; answers are marked into QuestionScore.
+  onlineTestId String?   @db.Uuid
+  name         String    @db.VarChar(100) // "Mid-Term", "CAT 1"
+  maxScore     Decimal   @default(100) @db.Decimal(6, 2)
+  date         DateTime? @db.Date
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -1205,8 +1239,10 @@ model Assessment {
   term           AcademicTerm?     @relation(fields: [termId], references: [id], onDelete: SetNull)
   examPaper      ExamPaper?        @relation(fields: [examPaperId], references: [id], onDelete: SetNull)
   series         ExamSeries?       @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  onlineTest     OnlineTest?       @relation(fields: [onlineTestId], references: [id], onDelete: SetNull)
   scores         AssessmentScore[]
   questionScores QuestionScore[]
+  testAttempts   TestAttempt[]
 
   @@index([tenantId])
   @@index([classId])
@@ -1214,6 +1250,7 @@ model Assessment {
   @@index([academicYearId])
   @@index([examPaperId])
   @@index([seriesId])
+  @@index([onlineTestId])
   @@map("assessments")
 }
 
@@ -1233,10 +1270,12 @@ model ExamSeries {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  academicYear AcademicYear  @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
-  term         AcademicTerm? @relation(fields: [termId], references: [id], onDelete: SetNull)
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear         @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  term         AcademicTerm?        @relation(fields: [termId], references: [id], onDelete: SetNull)
   assessments  Assessment[]
+  remarks      ReportCardRemark[]
+  deliveries   ReportCardDelivery[]
 
   @@index([tenantId])
   @@index([academicYearId])
@@ -1368,6 +1407,7 @@ model ExamPaper {
   grade       Grade?          @relation(fields: [gradeId], references: [id], onDelete: SetNull)
   items       ExamPaperItem[]
   assessments Assessment[]
+  onlineTests OnlineTest[]
 
   @@index([tenantId])
   @@index([subjectId])
@@ -1389,6 +1429,154 @@ model ExamPaperItem {
   @@unique([paperId, questionId])
   @@index([questionId])
   @@map("exam_paper_items")
+}
+
+// ── Report cards ─────────────────────────────────────────────────────────────
+
+enum CommentKind {
+  SUBJECT
+  CLASS_TEACHER
+  PRINCIPAL
+}
+
+// Ready-made report card remarks, by who writes them and the grade they suit,
+// so a class's blank remarks can be filled in one go and then edited.
+model CommentBankEntry {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @db.Uuid
+  kind      CommentKind
+  // The grade it suits ("A", "B+", "EE"); null = any grade.
+  band      String?     @db.VarChar(30)
+  text      String      @db.VarChar(400)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, kind])
+  @@map("comment_bank_entries")
+}
+
+// The remarks on one student's report card for one exam series.
+model ReportCardRemark {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @db.Uuid
+  seriesId            String   @db.Uuid
+  enrollmentId        String   @db.Uuid
+  classTeacherComment String?  @db.VarChar(600)
+  principalComment    String?  @db.VarChar(600)
+  // Subject teachers' remarks, by subject id.
+  subjectComments     Json     @default("{}")
+  // CBC core competencies and values, by name: "EE", "ME", "AE" or "BE".
+  competencies        Json     @default("{}")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  series     ExamSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([seriesId, enrollmentId])
+  @@index([tenantId])
+  @@map("report_card_remarks")
+}
+
+enum ReportDeliveryStatus {
+  QUEUED
+  SENT
+  FAILED
+  NO_EMAIL
+}
+
+// A report card emailed (or due to be) to a student's guardian.
+model ReportCardDelivery {
+  id           String               @id @default(uuid()) @db.Uuid
+  tenantId     String               @db.Uuid
+  seriesId     String               @db.Uuid
+  enrollmentId String               @db.Uuid
+  email        String?              @db.VarChar(255)
+  guardianName String?              @db.VarChar(200)
+  status       ReportDeliveryStatus @default(QUEUED)
+  error        String?              @db.VarChar(300)
+  createdAt    DateTime             @default(now())
+  sentAt       DateTime?
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  series     ExamSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@index([seriesId, enrollmentId])
+  @@index([tenantId])
+  @@map("report_card_deliveries")
+}
+
+// ── Online tests ─────────────────────────────────────────────────────────────
+
+enum TestResultRelease {
+  IMMEDIATELY // as soon as the student submits
+  AFTER_CLOSE // once the test has closed and every answer is marked
+  MANUAL // when the teacher releases them
+}
+
+// A paper sat online by one or more classes (one Assessment per class).
+// Answers that mark themselves are scored on submit; the rest wait for the
+// teacher. Both land in QuestionScore, so results and item analysis follow.
+model OnlineTest {
+  id               String            @id @default(uuid()) @db.Uuid
+  tenantId         String            @db.Uuid
+  examPaperId      String            @db.Uuid
+  title            String            @db.VarChar(150)
+  opensAt          DateTime
+  closesAt         DateTime
+  durationMinutes  Int
+  shuffleQuestions Boolean           @default(true)
+  shuffleOptions   Boolean           @default(true)
+  release          TestResultRelease @default(AFTER_CLOSE)
+  releasedAt       DateTime?
+  createdById      String?           @db.Uuid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paper       ExamPaper     @relation(fields: [examPaperId], references: [id], onDelete: Cascade)
+  assessments Assessment[]
+  attempts    TestAttempt[]
+
+  @@index([tenantId])
+  @@index([examPaperId])
+  @@map("online_tests")
+}
+
+// One student's sitting of an online test. The deadline is fixed at start
+// (start + time limit, or the closing time if sooner) and enforced server-side.
+model TestAttempt {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  onlineTestId String    @db.Uuid
+  assessmentId String    @db.Uuid
+  enrollmentId String    @db.Uuid
+  startedAt    DateTime  @default(now())
+  deadlineAt   DateTime
+  submittedAt  DateTime?
+  // The order this student sees: [{ questionId, options?: number[], rights?: number[] }].
+  layout       Json
+  // The student's answers so far, by question id.
+  answers      Json      @default("{}")
+  // Times the student left the test page while it was running.
+  focusLosses  Int       @default(0)
+  savedAt      DateTime?
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  test       OnlineTest @relation(fields: [onlineTestId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([onlineTestId, enrollmentId])
+  @@index([tenantId])
+  @@index([assessmentId])
+  @@map("test_attempts")
 }
 
 model AssessmentScore {

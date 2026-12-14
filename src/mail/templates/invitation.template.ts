@@ -13,7 +13,8 @@ export function invitationTemplate(
   expiresInDays: number,
 ): RenderedEmail {
   const c = EMAIL_COLORS;
-  const roles = formatRoles(roleKeys);
+  // No roles: a guardian invite to the parent portal.
+  const roles = roleKeys.length ? formatRoles(roleKeys) : 'a parent or guardian';
 
   const content = `
     <h1 style="margin:0 0 16px;font-size:22px;line-height:30px;font-weight:600;color:${c.charcoal};">

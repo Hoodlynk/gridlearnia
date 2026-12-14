@@ -79,7 +79,7 @@ export class UsersController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AssignRoleDto,
   ) {
-    return this.rbacService.assignRole(tenant.id, actor.id, id, dto.roleKey);
+    return this.rbacService.assignRole(tenant.id, actor.id, id, dto.roleKey, dto.password);
   }
 
   @Delete(':id/roles/:roleKey')

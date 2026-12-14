@@ -9,6 +9,9 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Tenant } from '@prisma/client';
 import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { SafeUser } from '../common/types';
+import { TeachingScopeService } from '../rbac/teaching-scope.service';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
 import { AttendanceService } from './attendance.service';
@@ -19,7 +22,10 @@ import { MarkAttendanceDto } from './dto/attendance.dto';
 @RequireTenant()
 @Controller('attendance')
 export class AttendanceController {
-  constructor(private readonly service: AttendanceService) {}
+  constructor(
+    private readonly service: AttendanceService,
+    private readonly scope: TeachingScopeService,
+  ) {}
 
   @Get()
   @RequirePermissions('attendance:view')
@@ -37,7 +43,12 @@ export class AttendanceController {
   @Put()
   @RequirePermissions('attendance:update')
   @ApiOperation({ summary: 'Mark/replace the register for a class on a date' })
-  mark(@CurrentTenant() tenant: Tenant, @Body() dto: MarkAttendanceDto) {
+  async mark(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Body() dto: MarkAttendanceDto,
+  ) {
+    await this.scope.assertRegister(tenant.id, user.id, dto.classId);
     return this.service.mark(tenant.id, dto);
   }
 

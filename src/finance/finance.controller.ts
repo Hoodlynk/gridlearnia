@@ -41,6 +41,7 @@ import { FeeStructuresService } from './fee-structures.service';
 import { InvoicesService } from './invoices.service';
 import { PaymentsService } from './payments.service';
 import { StudentAccountsService } from './student-accounts.service';
+import { formatAmount } from '../common/locale';
 
 @ApiTags('finance')
 @ApiBearerAuth()
@@ -182,11 +183,11 @@ export class InvoicesController {
         { label: 'Invoices', value: String(items.length) },
         {
           label: 'Total billed',
-          value: money(sum(items.map((i) => i.total))).toFixed(2),
+          value: formatAmount(money(sum(items.map((i) => i.total))), tenant.currency),
         },
         {
           label: 'Total outstanding',
-          value: money(sum(items.map((i) => i.balance))).toFixed(2),
+          value: formatAmount(money(sum(items.map((i) => i.balance))), tenant.currency),
         },
       ],
     });
@@ -394,9 +395,10 @@ export class StudentAccountsController {
         { label: 'Students', value: String(rows.length) },
         {
           label: 'Total outstanding',
-          value: money(
-            rows.reduce((total, row) => total.plus(row.balance), ZERO),
-          ).toFixed(2),
+          value: formatAmount(
+            money(rows.reduce((total, row) => total.plus(row.balance), ZERO)),
+            tenant.currency,
+          ),
         },
       ],
     });

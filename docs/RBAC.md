@@ -2,9 +2,9 @@
 
 School Management System role-based access control design. Each **tenant is a school**; roles below are scoped to a tenant unless marked platform-level.
 
-> **Status: implemented** (migration `20260715223646_rbac`). Roles/permissions live in the database, seeded from the matrix in `prisma/seed.ts`; enforcement is the global `PermissionsGuard` + `@RequirePermissions()`. **Audit writes are implemented** (`AuditService` → `audit_logs` + alert webhook). Clone-on-write customization (§10) is **implemented for curricula & grading schemes** (see [ACADEMICS.md](ACADEMICS.md)) but **not yet for roles**. Not yet built: row-level scope rules (§6), role clone-on-write.
+> **Status: implemented** (migrations `20260715223646_rbac`, `20261216100000_rbac_scope_and_guardian_invites`). Roles/permissions live in the database, seeded from the matrix in `prisma/seed.ts`; enforcement is the global `PermissionsGuard`, which **denies by default** (§11). Module switches are enforced, row-level teaching scope (§6) is enforced for exams, report cards and attendance, schools can edit system roles and make their own (§10), and every route's access is listed in the generated [ACCESS_MATRIX.md](ACCESS_MATRIX.md).
 >
-> **Feature flags interact with RBAC**: `TenantModule.moduleKey` matches `Permission.module`, so a permission is only effective while its module is enabled for the tenant. A short core set (`school-settings`, `user-management`) can never be disabled. See ACADEMICS.md §2.
+> **Feature flags interact with RBAC**: `TenantModule.moduleKey` matches `Permission.module`, so a permission is only effective while its module is enabled for the tenant (`RbacService.getAccess` drops the rest; a refusal says `reason: "module-off"`). A short core set (`school-settings`, `user-management`) can never be disabled. See ACADEMICS.md §2.
 
 ---
 
@@ -137,9 +137,22 @@ Reusable actions combined with any module:
 
 ---
 
-## 6. Scope Rules (row-level, applied after RBAC) — *designed, not yet implemented*
+## 6. Scope Rules (row-level, applied after RBAC) — *teaching scope implemented*
 
-These require the academic schema (`teacher_assignments`, `guardian_links`, classes, departments). The `user_roles` table already carries optional `classId`/`departmentId` anchors for when they land.
+**Implemented — teaching scope** (`src/rbac/teaching-scope.service.ts`). A role has a `scope`: `SCHOOL` (default) or `TEACHING` (seeded on TEACHER, CLASS_TEACHER, HOD). When a person's grant on `exams`, `report-cards` or `attendance` comes only from TEACHING roles, their **writes** reach only what they teach; reads stay school-wide:
+
+| Write | Allowed for a teaching-scope holder when |
+|---|---|
+| Assessment create/edit/delete, marks, marks per question | they teach that subject in that class (`TeachingAssignment`), or head a department that covers the subject |
+| Assessments from a paper | the above, for every class chosen |
+| Class register | they are the class teacher, or teach the class |
+| Subject remark on a report card | they teach that subject in the student's class (only changed remarks are checked) |
+| Class teacher's remark, CBC ratings | they are the class's class teacher |
+| Principal's remark, filling remarks for a level, sending report cards, report card settings, exam series | never: school-wide roles only |
+
+A refusal is a 403 with `code: "OUTSIDE_TEACHING_SCOPE"`.
+
+**Implemented — parents and students.** The PARENT and STUDENT roles are retired as grants (`PORTAL_ROLE_KEYS`): they held school-wide `view` on records and finance. A guardian reaches the school through their guardian record (`Guardian.userId`, set by a guardian invitation) and the parent portal (`/portal/*`, `@ForPersona('guardian')`), which reads only their linked children. Portal accounts hold no role and do not count against the school's user limit.
 
 | Role | Scope filter |
 |---|---|
@@ -224,3 +237,35 @@ Fixed platform-wide, never tenant-editable:
 3. **Grant ceiling** — a custom role may only include permissions that at least one seeded staff role holds, preventing e.g. `finance:view` being granted beyond its intended audience by accident.
 
 (An allow/deny override table was considered instead of cloning; rejected because resolved permissions become non-literal — harder to audit and display. With clones, a role's `role_permissions` rows are exactly what it can do.)
+
+## 11. Hardening (v2) — *implemented*
+
+Modelled on the tracking-backend RBAC v2 plan.
+
+**Deny by default.** Every route declares who may call it: `@RequirePermissions(...)`, `@RequireSuperAdmin()`, `@Public()`, `@SignedIn()` (any signed-in account: profile, sessions, applying for a school), `@AnyMember()` (any member of the school) or `@ForPersona('staff' | 'guardian' | 'student')`. An undeclared route is refused (`ROUTE_UNDECLARED`), `src/rbac/route-audit.spec.ts` fails the build, and the server logs it at start-up. The same test keeps [ACCESS_MATRIX.md](ACCESS_MATRIX.md) current (`npm run access-matrix`).
+
+**One decision point.** `RbacService.decide(access, required)` → `{ allowed, reason, missing }`. Refusals are 403s with a code the app acts on:
+
+| code | reason | meaning |
+|---|---|---|
+| `PERMISSION_REQUIRED` | `role` | no role of theirs grants it |
+| `MODULE_OFF` | `module-off` | they have it, but the module is switched off for the school |
+| `PERSONA_REQUIRED` | `persona` | the route is for guardians/students/staff and they aren't one |
+| `OUTSIDE_TEACHING_SCOPE` | `scope` | not a class or subject they teach (§6) |
+| `ROUTE_UNDECLARED` | `undeclared` | the route declares no access (a bug) |
+| `BEYOND_YOUR_ACCESS`, `SELF_ROLE_CHANGE`, `LAST_ADMIN`, `ROLE_NOT_ASSIGNABLE`, `ROLE_LOCKED` | | escalation rules, below |
+| `STEP_UP_REQUIRED`, `STEP_UP_FAILED` | | send your password again |
+
+**Permission catalogue in code** (`src/rbac/permission-catalogue.ts`, served at `GET /roles/permissions`): a label, group and description per module, a label per action, which permissions are **sensitive** (money, access, many people's personal data, speaking to parents), and what each needs (every action needs `view`; custom roles get it added).
+
+**Escalation rules** (role grants, removals, invitations, role edits):
+1. Nobody changes their own roles, or edits a role they hold.
+2. Ceiling: you can only give, take away or edit permissions you hold yourself. A Director with `user-management:manage` and `finance:view` cannot make someone a Bursar.
+3. Platform ceiling: a school role can only hold permissions some seeded staff role holds.
+4. Step-up: granting or inviting into a role with a sensitive permission, or adding one to a role, asks for the actor's password (good for 5 minutes).
+5. The last ORGANIZATION_ADMIN stays protected; only an ORGANIZATION_ADMIN hands it out.
+6. Every change is audited with the permissions added and removed and the role's version.
+
+**Personas and dashboards.** `GET /auth/me` returns `personas` (`staff`, `guardian`, `student`), `dashboards` (staff homes this person may open, default first: `leadership`, `finance`, `teacher`, `general`), `offModules` and `teachingOnly`. Data: `GET /dashboards/teacher`, `GET /dashboards/finance`, `GET /portal/children`.
+
+**Explain and review.** `GET /roles/explain?userId&permission` says whether someone can do something, through which roles, whether the module is on, and their reach (school or teaching). `GET /roles/access-review` lists everyone with a role and their sensitive access, with a 90-day review reminder; `.../export` is the CSV; `POST .../complete` records the review.

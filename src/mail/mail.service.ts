@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { invitationTemplate } from './templates/invitation.template';
 import { timetableSwapTemplate } from './templates/timetable-swap.template';
 import { loginCodeTemplate } from './templates/login-code.template';
+import { reportCardTemplate } from './templates/report-card.template';
 import { resetPasswordTemplate } from './templates/reset-password.template';
 import {
   schoolApprovedTemplate,
@@ -14,6 +15,7 @@ import { MailgunProvider } from './providers/mailgun.provider';
 import { ResendProvider } from './providers/resend.provider';
 import {
   isProviderName,
+  type EmailAttachment,
   type EmailProvider,
   type EmailProviderName,
 } from './providers/types';
@@ -23,6 +25,13 @@ interface MailMessage {
   subject: string;
   text: string;
   html?: string;
+  attachments?: EmailAttachment[];
+}
+
+/** What happened to one message, for callers that record deliveries. */
+export interface MailOutcome {
+  sent: boolean;
+  error?: string;
 }
 
 /**
@@ -223,10 +232,33 @@ export class MailService implements OnModuleInit {
   }
 
   /**
+   * A report card for a guardian, PDF attached. Awaited (unlike the others):
+   * the caller records whether it went.
+   */
+  async sendReportCard(input: {
+    to: string;
+    guardianName: string | null;
+    studentName: string;
+    schoolName: string;
+    seriesName: string;
+    pdf: Buffer;
+    fileName: string;
+  }): Promise<MailOutcome> {
+    const { subject, text, html } = reportCardTemplate(input);
+    return this.send({
+      to: input.to,
+      subject,
+      text,
+      html,
+      attachments: [{ filename: input.fileName, content: input.pdf, contentType: 'application/pdf' }],
+    });
+  }
+
+  /**
    * Try each configured provider in turn, returning on the first success.
    * Never throws — a total email outage must not fail the calling request.
    */
-  private async send(message: MailMessage): Promise<void> {
+  private async send(message: MailMessage): Promise<MailOutcome> {
     const candidates = this.candidates;
 
     if (candidates.length === 0) {
@@ -243,7 +275,7 @@ export class MailService implements OnModuleInit {
           `[mail:not-sent] to=${message.to} subject="${message.subject}"\n${message.text}`,
         );
       }
-      return;
+      return { sent: false, error: 'Email is not set up on this server' };
     }
 
     let lastError = 'Unknown error';
@@ -260,7 +292,7 @@ export class MailService implements OnModuleInit {
             `Email sent via ${provider.name} to=${message.to} id=${messageId}`,
           );
         }
-        return;
+        return { sent: true };
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
         this.logger.error(
@@ -273,6 +305,7 @@ export class MailService implements OnModuleInit {
     this.logger.error(
       `Email to=${message.to} NOT DELIVERED — all providers failed. Last error: ${lastError}`,
     );
+    return { sent: false, error: lastError };
   }
 
   /**

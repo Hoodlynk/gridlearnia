@@ -4,6 +4,8 @@ import { ExamsController } from './exams.controller';
 import { PapersService } from './papers.service';
 import { QuestionScoresService } from './question-scores.service';
 import { QuestionsService } from './questions.service';
+import { ReportCardsController } from './report-cards.controller';
+import { ReportCardsService } from './report-cards.service';
 import { ResultsController } from './results.controller';
 import { SeriesService } from './series.service';
 
@@ -11,13 +13,15 @@ import { SeriesService } from './series.service';
  *  them, print the paper and its marking scheme, and set it for classes.
  *  Exam series group assessments into one sitting for results analysis. */
 @Module({
-  controllers: [ExamsController, ResultsController],
+  controllers: [ExamsController, ResultsController, ReportCardsController],
   providers: [
     QuestionsService,
     PapersService,
     ExamImagesService,
     SeriesService,
     QuestionScoresService,
+    ReportCardsService,
   ],
+  exports: [ReportCardsService],
 })
 export class ExamsModule {}

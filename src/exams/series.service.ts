@@ -152,6 +152,15 @@ export class SeriesService {
   // ── Results ──────────────────────────────────────────────────────────────
 
   async results(tenantId: string, id: string, q: ResultsQueryDto) {
+    const { response } = await this.compute(tenantId, id, q);
+    return response;
+  }
+
+  /**
+   * Results plus what report cards also need: each class's subject teachers,
+   * the term, and the classes at the level.
+   */
+  async compute(tenantId: string, id: string, q: ResultsQueryDto) {
     const series = await this.load(tenantId, id);
     const classes = await this.prisma.class.findMany({
       where: {
@@ -233,7 +242,7 @@ export class SeriesService {
         student: { select: { admissionNumber: true, firstName: true, lastName: true } },
       },
     });
-    const teachers = await this.prisma.teachingAssignment.findMany({
+    const teacherRows = await this.prisma.teachingAssignment.findMany({
       where: {
         tenantId,
         classId: { in: classIds },
@@ -246,6 +255,12 @@ export class SeriesService {
       },
     });
 
+    const teachers = new Map(
+      teacherRows.map((t) => [
+        `${t.classId}:${t.subjectId}`,
+        [t.staff.title, t.staff.firstName, t.staff.lastName].filter(Boolean).join(' '),
+      ]),
+    );
     const studentIds = [...new Set(enrollments.map((e) => e.studentId))];
     const compared = await this.previousSeries(tenantId, series, studentIds, q.compareTo);
     const previous = compared
@@ -274,12 +289,7 @@ export class SeriesService {
       })),
       scores: scores.map((s) => ({ ...s, score: Number(s.score) })),
       previous,
-      teachers: new Map(
-        teachers.map((t) => [
-          `${t.classId}:${t.subjectId}`,
-          [t.staff.title, t.staff.firstName, t.staff.lastName].filter(Boolean).join(' '),
-        ]),
-      ),
+      teachers,
     });
 
     // Marks still to come in: how many of each class's students have a score.
@@ -300,7 +310,7 @@ export class SeriesService {
       }))
       .sort((a, b) => a.subject.localeCompare(b.subject) || a.className.localeCompare(b.className));
 
-    return {
+    const response = {
       series: { id: series.id, name: series.name },
       level: { id: classes[0].grade.id, name: classes[0].grade.name },
       class: q.classId ? { id: classes[0].id, name: classes[0].name } : null,
@@ -309,6 +319,7 @@ export class SeriesService {
       marking,
       ...analysis,
     };
+    return { response, series, scheme, teachers, classes };
   }
 
   async exportResults(tenantId: string, id: string, q: ResultsQueryDto, format: ExportFormat) {

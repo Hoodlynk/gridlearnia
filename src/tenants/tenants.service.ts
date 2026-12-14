@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { QuotaService } from '../quotas/quota.service';
 import { PlatformUpdateTenantDto } from './dto/platform-update-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
+import { isCurrency, isTimeZone } from '../common/locale';
 
 const platformTenantSelect = {
   id: true,
@@ -59,6 +60,7 @@ export class TenantsService {
       tier: tenant.tier,
       status: tenant.status,
       settings: tenant.settings,
+      region: { country: tenant.country, currency: tenant.currency, timezone: tenant.timezone },
       limits: {
         maxUsers: tenant.maxUsers,
         maxStorageGb: tenant.maxStorageGb,
@@ -193,10 +195,20 @@ export class TenantsService {
       }
     }
 
+    if (dto.currency !== undefined && !isCurrency(dto.currency)) {
+      throw new BadRequestException(`"${dto.currency}" is not a currency code`);
+    }
+    if (dto.timezone !== undefined && !isTimeZone(dto.timezone)) {
+      throw new BadRequestException(`"${dto.timezone}" is not a time zone`);
+    }
+
     return this.prisma.tenant.update({
       where: { id: tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name, nameKey } : {}),
+        ...(dto.country !== undefined ? { country: dto.country } : {}),
+        ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
+        ...(dto.timezone !== undefined ? { timezone: dto.timezone } : {}),
         ...(dto.settings !== undefined
           ? { settings: dto.settings as Prisma.InputJsonValue }
           : {}),

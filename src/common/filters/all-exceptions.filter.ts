@@ -14,6 +14,13 @@ interface ErrorBody {
   success: false;
   message: string;
   errors?: unknown; // validation details
+  /** Machine-readable reason, e.g. PERMISSION_REQUIRED, STEP_UP_REQUIRED. */
+  code?: string;
+  /** For refusals: which check refused (role | module-off | persona | scope). */
+  reason?: string;
+  /** For refusals: the first permission missing, and all of them. */
+  permission?: string;
+  missing?: string[];
 }
 
 @Catch()
@@ -28,6 +35,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Internal server error';
     let errors: unknown;
+    let detail: Pick<ErrorBody, 'code' | 'reason' | 'permission' | 'missing'> = {};
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -43,6 +51,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
           errors = body.message;
         } else {
           message = (body.message as string) ?? message;
+        }
+        if (typeof body.code === 'string') {
+          detail = {
+            code: body.code,
+            ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+            ...(typeof body.permission === 'string' ? { permission: body.permission } : {}),
+            ...(Array.isArray(body.missing) ? { missing: body.missing as string[] } : {}),
+          };
         }
       }
     } else if (
@@ -81,6 +97,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       tenant ? `tenant=${tenant.subdomain}` : null,
       `ip=${request.ip}`,
       errors !== undefined ? `errors=${JSON.stringify(errors)}` : null,
+      detail.code ? `code=${detail.code}` : null,
+      detail.missing ? `missing=${detail.missing.join(',')}` : null,
     ]
       .filter(Boolean)
       .join(' ');
@@ -98,6 +116,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       success: false,
       message,
       ...(errors !== undefined ? { errors } : {}),
+      ...detail,
     };
 
     void reply.header('x-request-id', request.id).status(status).send(body);

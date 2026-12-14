@@ -57,8 +57,16 @@ export const ROLE_KEYS = {
   STUDENT: 'STUDENT',
 } as const;
 
+/**
+ * Retired as grants. A parent or student reaches the school through their
+ * guardian or student link (the portal), never through a role: these roles
+ * hold school-wide `view` on records and finance, which a parent must not
+ * have. Holding one grants nothing (RbacService ignores them).
+ */
+export const PORTAL_ROLE_KEYS: string[] = [ROLE_KEYS.PARENT, ROLE_KEYS.STUDENT];
+
 /** Roles that can never be assigned through the tenant-facing API. */
-export const UNASSIGNABLE_ROLE_KEYS: string[] = [ROLE_KEYS.SUPER_ADMIN];
+export const UNASSIGNABLE_ROLE_KEYS: string[] = [ROLE_KEYS.SUPER_ADMIN, ...PORTAL_ROLE_KEYS];
 
 /**
  * The tenant-root role, bound to the school creator on approval.
@@ -81,4 +89,17 @@ export const PERMISSION_LOCKED_ROLE_KEYS: string[] = [
 export const UNINVITABLE_ROLE_KEYS: string[] = [
   ROLE_KEYS.SUPER_ADMIN,
   ROLE_KEYS.ORGANIZATION_ADMIN,
+  ...PORTAL_ROLE_KEYS,
 ];
+
+/**
+ * Roles whose grants reach only the classes and subjects the holder teaches
+ * (TeachingAssignment, Class.classTeacherId, a department's subjects for an
+ * HOD). Seeded onto Role.scope; a school's own roles choose their scope.
+ */
+export const TEACHING_SCOPE_ROLE_KEYS: string[] = [
+  ROLE_KEYS.TEACHER,
+  ROLE_KEYS.CLASS_TEACHER,
+  ROLE_KEYS.HOD,
+];
+

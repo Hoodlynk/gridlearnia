@@ -22,7 +22,8 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "postinstall": "prisma generate",
     "heroku-postbuild": "prisma generate && npm run build",
-    "test:integration": "jest --config test/jest-integration.json --runInBand"
+    "test:integration": "jest --config test/jest-integration.json --runInBand",
+    "access-matrix": "tsx scripts/access-matrix.ts"
   },
   "keywords": [
     "multi-tenancy",

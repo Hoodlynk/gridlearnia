@@ -18,6 +18,7 @@ import { QuestionDifficulty, QuestionType, Tenant } from '@prisma/client';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { TeachingScopeService } from '../rbac/teaching-scope.service';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
 import { SafeUser } from '../common/types';
 import { firstFile } from '../common/utils/multipart';
@@ -51,6 +52,7 @@ export class ExamsController {
     private readonly questions: QuestionsService,
     private readonly papers: PapersService,
     private readonly images: ExamImagesService,
+    private readonly scope: TeachingScopeService,
   ) {}
 
   // ── Question bank ──────────────────────────────────────────────────────
@@ -249,11 +251,13 @@ export class ExamsController {
   @Post('papers/:id/assessments')
   @RequirePermissions('exams:create')
   @ApiOperation({ summary: 'Create an assessment from the paper for each class' })
-  createAssessments(
+  async createAssessments(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateAssessmentsFromPaperDto,
   ) {
+    await this.scope.assertPaperClasses(tenant.id, user.id, id, dto.classIds);
     return this.papers.createAssessments(tenant.id, id, dto);
   }
 

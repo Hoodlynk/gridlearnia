@@ -88,12 +88,21 @@ export class QuotaService implements OnModuleDestroy {
     }
     const [tenant, members, pending] = await Promise.all([
       this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { maxUsers: true } }),
-      db.membership.count({ where: { tenantId, removedAt: null } }),
+      // Seats are staff seats: parent and student portal accounts hold no
+      // role in the school and don't count.
+      db.membership.count({
+        where: { tenantId, removedAt: null, user: { userRoles: { some: { tenantId } } } },
+      }),
       // On accept the invitation being redeemed is already ACCEPTED in this tx.
       tx
         ? Promise.resolve(0)
         : db.invitation.count({
-            where: { tenantId, status: InvitationStatus.PENDING, expiresAt: { gt: new Date() } },
+            where: {
+              tenantId,
+              guardianId: null,
+              status: InvitationStatus.PENDING,
+              expiresAt: { gt: new Date() },
+            },
           }),
     ]);
     const limit = tenant?.maxUsers ?? 0;
@@ -205,9 +214,16 @@ export class QuotaService implements OnModuleDestroy {
         where: { id: tenantId },
         select: { maxUsers: true, maxStorageGb: true, maxApiCallsPerDay: true },
       }),
-      this.prisma.membership.count({ where: { tenantId, removedAt: null } }),
+      this.prisma.membership.count({
+        where: { tenantId, removedAt: null, user: { userRoles: { some: { tenantId } } } },
+      }),
       this.prisma.invitation.count({
-        where: { tenantId, status: InvitationStatus.PENDING, expiresAt: { gt: new Date() } },
+        where: {
+          tenantId,
+          guardianId: null,
+          status: InvitationStatus.PENDING,
+          expiresAt: { gt: new Date() },
+        },
       }),
       this.prisma.tenantUsageDaily.findUnique({
         where: { tenantId_day: { tenantId, day: new Date(`${today()}T00:00:00Z`) } },

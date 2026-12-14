@@ -31,6 +31,7 @@ import { StorageService } from '../storage/storage.service';
 import { CreateSchoolRequestDto } from './dto/create-school-request.dto';
 import { SaveDraftDto } from './dto/save-draft.dto';
 import { SchoolRequestDocumentDto } from './dto/school-request-document.dto';
+import { COUNTRIES } from '../common/locale';
 
 const requestSelect = {
   id: true,
@@ -547,6 +548,9 @@ export class SchoolRequestsService {
           name: request.name,
           nameKey: schoolNameKey(request.name),
           subdomain: request.subdomain,
+          // Bill and keep time where the school is: the country it applied with
+          // (an ISO code; international curricula keep the defaults).
+          ...regionFor(request.educationSystem),
         },
       });
       // Every school starts with one physical site. Single-campus schools
@@ -818,4 +822,12 @@ export class SchoolRequestsService {
       );
     }
   }
+}
+
+/** Country, currency and time zone for a school applying with this education system. */
+function regionFor(system: string | null | undefined) {
+  const country = system && COUNTRIES[system] ? system : null;
+  if (!country) return {};
+  const { currency, timezone } = COUNTRIES[country];
+  return { country, currency, timezone };
 }

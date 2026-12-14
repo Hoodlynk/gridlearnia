@@ -26,6 +26,13 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html?: string;
+  attachments?: EmailAttachment[];
+}
+
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
 }
 
 /**

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { RbacService } from '../rbac/rbac.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MODULES, Module } from '../rbac/rbac.constants';
 import {
@@ -29,6 +30,7 @@ export class TenantModulesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly rbac: RbacService,
   ) {}
 
   /**
@@ -104,6 +106,8 @@ export class TenantModulesService {
     });
 
     if (dto.enabled !== undefined) {
+      // Permissions follow the switch at once, not after the cache expires.
+      this.rbac.invalidateTenant(tenantId);
       void this.auditService.record({
         action: dto.enabled ? 'MODULE_ENABLED' : 'MODULE_DISABLED',
         tenantId,

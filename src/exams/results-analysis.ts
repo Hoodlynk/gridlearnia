@@ -85,7 +85,7 @@ function overallGrade(scheme: Scheme, hasPoints: boolean, pct: number, points: n
 }
 
 /** Positions with ties sharing a place: 1, 2, 2, 4. */
-function positions<T>(items: T[], key: (t: T) => number[]): Map<T, number> {
+export function positions<T>(items: T[], key: (t: T) => number[]): Map<T, number> {
   const sorted = [...items].sort((a, b) => {
     const ka = key(a);
     const kb = key(b);

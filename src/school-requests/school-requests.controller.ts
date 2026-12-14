@@ -28,6 +28,7 @@ import { CreateSchoolRequestDto } from './dto/create-school-request.dto';
 import { SaveDraftDto } from './dto/save-draft.dto';
 import { DOCUMENT_MIME_TYPES } from './dto/school-request-document.dto';
 import { SchoolRequestsService } from './school-requests.service';
+import { SignedIn } from '../rbac/decorators/access.decorator';
 
 /** User-facing: any authenticated platform user (no tenant required). */
 @ApiTags('school-requests')
@@ -39,6 +40,7 @@ export class SchoolRequestsController {
   @Post()
   @RequireVerifiedEmail()
   @ApiOperation({ summary: 'Apply to create a school (requires no current school)' })
+  @SignedIn()
   create(@CurrentUser() user: SafeUser, @Body() dto: CreateSchoolRequestDto) {
     return this.schoolRequestsService.create(user.id, dto);
   }
@@ -50,6 +52,7 @@ export class SchoolRequestsController {
     summary:
       'Save or update my draft application (documents optional; not yet reviewed)',
   })
+  @SignedIn()
   saveDraft(@CurrentUser() user: SafeUser, @Body() dto: SaveDraftDto) {
     return this.schoolRequestsService.saveDraft(user.id, dto);
   }
@@ -58,6 +61,7 @@ export class SchoolRequestsController {
   @RequireVerifiedEmail()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Submit my draft application for review' })
+  @SignedIn()
   submitDraft(@CurrentUser() user: SafeUser) {
     return this.schoolRequestsService.submitDraft(user.id);
   }
@@ -70,6 +74,7 @@ export class SchoolRequestsController {
     summary:
       'Upload a KYC document (ID scan / school certificate) — multipart: "file" + "type" field',
   })
+  @SignedIn()
   async uploadDocument(
     @CurrentUser() user: SafeUser,
     @Req() req: FastifyRequest,
@@ -111,6 +116,7 @@ export class SchoolRequestsController {
 
   @Get('mine')
   @ApiOperation({ summary: 'List my school requests and their status' })
+  @SignedIn()
   findMine(@CurrentUser() user: SafeUser) {
     return this.schoolRequestsService.findMine(user.id);
   }
@@ -121,6 +127,7 @@ export class SchoolRequestsController {
     summary:
       'Check whether a school subdomain and (normalized) name are still available',
   })
+  @SignedIn()
   availability(@Query() query: AvailabilityQueryDto) {
     return this.schoolRequestsService.availability(query.subdomain, query.name);
   }

@@ -102,6 +102,12 @@ export class InviteStaffDto {
   @ArrayMaxSize(5)
   @IsString({ each: true })
   roleKeys: string[];
+
+  @ApiPropertyOptional({ description: 'Your password, when a role is sensitive (step-up)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  password?: string;
 }
 
 /** Link (or unlink, with null) an existing school user to a staff profile. */

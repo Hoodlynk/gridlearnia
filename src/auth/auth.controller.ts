@@ -29,6 +29,7 @@ import { ResendTwoFactorDto } from './dto/resend-two-factor.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { VerifyTwoFactorDto } from './dto/verify-two-factor.dto';
+import { SignedIn } from '../rbac/decorators/access.decorator';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -131,6 +132,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Sign out every device: revokes all refresh tokens and all access tokens',
   })
+  @SignedIn()
   logoutAll(@CurrentUser() user: SafeUser) {
     return this.authService.logoutEverywhere(user.id);
   }
@@ -142,6 +144,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Act in another of your schools: returns new tokens for that school',
   })
+  @SignedIn()
   switchSchool(@CurrentUser() user: SafeUser, @Body() dto: SwitchSchoolDto) {
     return this.authService.switchSchool(user.id, dto.tenantId, dto.refreshToken);
   }
@@ -185,19 +188,24 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Re-send the verification email for the current account' })
+  @SignedIn()
   resendVerification(@CurrentUser() user: SafeUser) {
     return this.authService.resendVerification(user.id);
   }
 
   @Get('me')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get the authenticated user, tenant, roles, and permissions' })
+  @ApiOperation({
+    summary: 'The signed-in user: school, roles, permissions, personas and dashboards',
+  })
+  @SignedIn()
   async me(
     @CurrentUser() user: SafeUser,
     @CurrentTenant() tenant: Tenant | null,
   ) {
-    const [access, schools] = await Promise.all([
+    const [access, persona, schools] = await Promise.all([
       this.rbacService.getAccess(user.id, tenant?.id ?? null),
+      this.rbacService.getPersonas(user.id, tenant?.id ?? null),
       this.authService.listSchools(user.id),
     ]);
     return {
@@ -208,8 +216,26 @@ export class AuthController {
       emailVerified: user.emailVerified,
       roles: access.roles,
       permissions: [...access.permissions].sort(),
+      // Who they are in this school (staff, guardian, student), which staff
+      // dashboards they may open (the default first), and the modules switched
+      // off for the school. The app picks the home page from these.
+      personas: persona.personas,
+      dashboards: persona.dashboards,
+      offModules: [...access.offModules].sort(),
+      // Modules where a teaching role reaches only their own classes.
+      teachingOnly: [...new Set([...access.permissions].map((p) => p.split(':')[0]))]
+        .filter((module) => !access.wide.has(module))
+        .sort(),
       tenant: tenant
-        ? { id: tenant.id, name: tenant.name, subdomain: tenant.subdomain }
+        ? {
+            id: tenant.id,
+            name: tenant.name,
+            subdomain: tenant.subdomain,
+            // Money and "today" follow the school, not the device.
+            country: tenant.country,
+            currency: tenant.currency,
+            timezone: tenant.timezone,
+          }
         : null,
       // Schools the user can switch to (POST /auth/switch-school).
       schools,

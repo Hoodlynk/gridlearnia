@@ -262,7 +262,7 @@ export class StaffService {
     return this.invitations.create(
       tenantId,
       invitedBy,
-      { email, roleKeys: dto.roleKeys },
+      { email, roleKeys: dto.roleKeys, password: dto.password },
       staff.id,
     );
   }

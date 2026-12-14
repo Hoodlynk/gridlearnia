@@ -15,6 +15,8 @@ const guardianSelect = {
   email: true,
   occupation: true,
   address: true,
+  // Set once they have a parent portal account.
+  userId: true,
   _count: { select: { students: true } },
 } satisfies Prisma.GuardianSelect;
 

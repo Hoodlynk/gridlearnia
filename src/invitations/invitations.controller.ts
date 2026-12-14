@@ -18,8 +18,9 @@ import { RequireVerifiedEmail } from '../common/decorators/require-verified-emai
 import { SafeUser } from '../common/types';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
 import { AcceptInvitationDto } from './dto/accept-invitation.dto';
-import { CreateInvitationDto } from './dto/create-invitation.dto';
+import { CreateInvitationDto, InviteGuardianDto } from './dto/create-invitation.dto';
 import { InvitationsService } from './invitations.service';
+import { SignedIn } from '../rbac/decorators/access.decorator';
 
 @ApiTags('invitations')
 @ApiBearerAuth()
@@ -37,6 +38,18 @@ export class InvitationsController {
     @Body() dto: CreateInvitationDto,
   ) {
     return this.invitationsService.create(tenant.id, user.id, dto);
+  }
+
+  @Post('guardians/:guardianId')
+  @RequirePermissions('student-records:update')
+  @ApiOperation({ summary: 'Invite a guardian to the parent portal (no role: their children only)' })
+  inviteGuardian(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Param('guardianId', ParseUUIDPipe) guardianId: string,
+    @Body() dto: InviteGuardianDto,
+  ) {
+    return this.invitationsService.inviteGuardian(tenant.id, user.id, guardianId, dto.email);
   }
 
   @Get()
@@ -63,6 +76,7 @@ export class InvitationsController {
   @RequireTenant(false)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Accept an invitation token and join the school' })
+  @SignedIn()
   accept(@CurrentUser() user: SafeUser, @Body() dto: AcceptInvitationDto) {
     return this.invitationsService.accept(user.id, dto.token);
   }

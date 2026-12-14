@@ -15,6 +15,9 @@ import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger'
 import { Tenant } from '@prisma/client';
 import { FastifyReply } from 'fastify';
 import { CurrentTenant } from '../common/decorators/current-tenant.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { SafeUser } from '../common/types';
+import { TeachingScopeService } from '../rbac/teaching-scope.service';
 import { RequireTenant } from '../common/decorators/require-tenant.decorator';
 import { parseFormat, sendExport } from '../export/send-export';
 import { RequirePermissions } from '../rbac/decorators/require-permissions.decorator';
@@ -39,6 +42,7 @@ export class ResultsController {
   constructor(
     private readonly series: SeriesService,
     private readonly questionScores: QuestionScoresService,
+    private readonly scope: TeachingScopeService,
   ) {}
 
   // ── Series ─────────────────────────────────────────────────────────────
@@ -53,35 +57,49 @@ export class ResultsController {
   @Post('series')
   @RequirePermissions('exams:create')
   @ApiOperation({ summary: 'Start an exam series, optionally with assessments in it' })
-  createSeries(@CurrentTenant() tenant: Tenant, @Body() dto: CreateSeriesDto) {
+  async createSeries(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Body() dto: CreateSeriesDto,
+  ) {
+    await this.scope.assertSchoolWide(tenant.id, user.id, 'exams', 'run exam series');
     return this.series.create(tenant.id, dto);
   }
 
   @Patch('series/:id')
   @RequirePermissions('exams:update')
-  updateSeries(
+  async updateSeries(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateSeriesDto,
   ) {
+    await this.scope.assertSchoolWide(tenant.id, user.id, 'exams', 'run exam series');
     return this.series.update(tenant.id, id, dto);
   }
 
   @Delete('series/:id')
   @RequirePermissions('exams:delete')
   @ApiOperation({ summary: 'Delete a series; its assessments and marks stay' })
-  removeSeries(@CurrentTenant() tenant: Tenant, @Param('id', ParseUUIDPipe) id: string) {
+  async removeSeries(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.scope.assertSchoolWide(tenant.id, user.id, 'exams', 'run exam series');
     return this.series.remove(tenant.id, id);
   }
 
   @Put('series/:id/assessments')
   @RequirePermissions('exams:update')
   @ApiOperation({ summary: 'Add assessments to the series or take them out' })
-  setSeriesAssessments(
+  async setSeriesAssessments(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SeriesAssessmentsDto,
   ) {
+    await this.scope.assertSchoolWide(tenant.id, user.id, 'exams', 'run exam series');
     return this.series.setAssessments(tenant.id, id, dto);
   }
 
@@ -125,11 +143,13 @@ export class ResultsController {
   @Put('assessments/:id/question-scores')
   @RequirePermissions('exams:update')
   @ApiOperation({ summary: 'Save marks per question; totals follow' })
-  saveQuestionScores(
+  async saveQuestionScores(
     @CurrentTenant() tenant: Tenant,
+    @CurrentUser() user: SafeUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SaveQuestionScoresDto,
   ) {
+    await this.scope.assertAssessment(tenant.id, user.id, id);
     return this.questionScores.save(tenant.id, id, dto);
   }
 
